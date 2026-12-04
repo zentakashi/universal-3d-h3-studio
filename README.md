@@ -4,6 +4,8 @@
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/zentakashi/universal-3d-h3-studio/blob/initial-release/colab/universal_3d_h3_colab_l4.ipynb)
 
+> **[📖 初心者向けステップバイステップ・ビジュアルマニュアルを読む (docs/MANUAL_JA.md)](docs/MANUAL_JA.md)**
+
 ## ディレクトリ構成
 
 ```text

@@ -723,7 +723,7 @@
               <span class="m3-label">カメラ・動き継承</span>
             </div>
             <div style="display:flex; gap:8px;">
-              <button id="btn-rec-2" type="button" class="m3-btn m3-btn-tonal m3-btn-sm" style="flex:1">3Dカメラを5秒SD録画</button>
+              <button id="btn-rec-2" type="button" class="m3-btn m3-btn-tonal m3-btn-sm" style="flex:1">3Dカメラを5秒録画</button>
               <label class="m3-btn m3-btn-outlined m3-btn-sm">
                 動画追加
                 <input id="inp-ref-vid" type="file" accept="video/*" multiple class="hidden" />
@@ -957,8 +957,8 @@
         normP[i+2] = (positions[i+2] - cz) * scale;
       }
       // Add studio floor plane
-      const floorSize = 48;
-      const fp = [-floorSize,0,-floorSize, floorSize,0,-floorSize, floorSize,0,floorSize, -floorSize,0,-floorSize, floorSize,0,floorSize, -floorSize,0,floorSize];
+      const floorSize = 48, fy = -0.02;
+      const fp = [-floorSize,fy,-floorSize, floorSize,fy,-floorSize, floorSize,fy,floorSize, -floorSize,fy,-floorSize, floorSize,fy,floorSize, -floorSize,fy,floorSize];
       const fn = [0,1,0, 0,1,0, 0,1,0, 0,1,0, 0,1,0, 0,1,0];
       const fc = [0.08,0.1,0.14, 0.08,0.1,0.14, 0.08,0.1,0.14, 0.08,0.1,0.14, 0.08,0.1,0.14, 0.08,0.1,0.14];
 
@@ -1288,7 +1288,7 @@
             </div>
           </div>
         </div>
-      `).join('') : '<div class="m3-empty">未登録（SD 5秒録画または MP4 追加）</div>';
+      `).join('') : '<div class="m3-empty">未登録（5秒録画または MP4 追加）</div>';
       vEl.querySelectorAll('[data-dv]').forEach(b => b.addEventListener('click', () => { URL.revokeObjectURL(refVids[+b.dataset.dv].url); refVids.splice(+b.dataset.dv,1); renderMediaLists(); }));
 
       const aEl = document.getElementById('list-auds');
