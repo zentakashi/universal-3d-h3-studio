@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "blender-colab-l4": {
+      "command": "python3",
+      "args": [
+        "/path/to/universal-3d-h3-studio/mcp/blender_colab_mcp.py"
+      ],
+      "env": {
+        "COLAB_STUDIO_URL": "https://your-tunnel-url.trycloudflare.com",
+        "COLAB_STUDIO_TOKEN": "your-token-printed-by-colab-cell-3",
+        "BLENDER_MCP_HOST": "127.0.0.1",
+        "BLENDER_MCP_PORT": "9876",
+        "OUTPUT_DIR": "./colab_renders"
+      }
+    }
+  }
+}

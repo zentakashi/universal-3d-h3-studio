@@ -752,9 +752,10 @@
               <span id="gpu-info" class="m3-label">未接続</span>
             </div>
             <div style="display:flex; gap:8px;">
-              <input id="inp-api-url" type="text" placeholder="空欄=同一オリジン / Colab プロキシURL" class="m3-input" style="flex:1; min-width:0;" />
+              <input id="inp-api-url" type="text" placeholder="空欄=同一オリジン / トンネルURL" class="m3-input" style="flex:1; min-width:0;" />
               <button id="btn-ping" type="button" class="m3-btn m3-btn-tonal m3-btn-sm">接続</button>
             </div>
+            <input id="inp-api-token" type="password" placeholder="API Token（トンネル利用時のみ）" class="m3-input" />
           </div>
 
           <div class="m3-card">
@@ -1483,16 +1484,44 @@
     document.getElementById('sel-tpl').addEventListener('change', buildPrompt);
     buildPrompt();
 
+    // API Token extraction (?token=...) & Auth Helpers
+    const urlParams = new URLSearchParams(location.search);
+    const initialToken = urlParams.get('token');
+    if (initialToken) {
+      document.getElementById('inp-api-token').value = initialToken;
+      urlParams.delete('token');
+      const qs = urlParams.toString();
+      history.replaceState(null, '', location.pathname + (qs ? `?${qs}` : '') + location.hash);
+    }
+
+    function getApiToken() {
+      return (document.getElementById('inp-api-token')?.value || '').trim();
+    }
+    function authHeaders() {
+      const t = getApiToken();
+      return t ? { 'Authorization': `Bearer ${t}` } : {};
+    }
+    function withToken(rawUrl) {
+      const t = getApiToken();
+      const full = `${backendBase}${rawUrl}`;
+      if (!t) return full;
+      const sep = full.includes('?') ? '&' : '?';
+      return `${full}${sep}token=${encodeURIComponent(t)}`;
+    }
+
     async function testBackend() {
       backendBase = document.getElementById('inp-api-url').value.trim().replace(/\/+$/, '');
       try {
-        const res = await fetch(`${backendBase}/api/health`);
+        const res = await fetch(`${backendBase}/api/health`, { headers: authHeaders() });
         if (!res.ok) throw new Error();
         const d = await res.json();
         backendOK = true;
         document.getElementById('backend-dot').className = 'm3-dot m3-dot-ok';
         document.getElementById('backend-label').textContent = `L4 接続済 (${d.gpu || 'GPU'})`;
-        document.getElementById('gpu-info').textContent = `${d.gpu || 'GPU'} · ComfyUI ${d.comfy_ready ? 'OK' : '起動中'}`;
+        const parts = [d.gpu || 'GPU'];
+        if (d.blender_ready) parts.push('Blender OK');
+        parts.push(`ComfyUI ${d.comfy_ready ? 'OK' : '起動中/未構成'}`);
+        document.getElementById('gpu-info').textContent = parts.join(' · ');
       } catch {
         backendOK = false;
         document.getElementById('backend-dot').className = 'm3-dot m3-dot-warn';
@@ -1547,20 +1576,23 @@
         refVids.forEach((x,i) => fd.append(`ref_video_${i}`, x.blob, x.name));
         refAuds.forEach((x,i) => fd.append(`ref_audio_${i}`, x.blob, x.name));
 
-        const res = await fetch(`${backendBase}/api/generate`, { method:'POST', body:fd });
+        const res = await fetch(`${backendBase}/api/generate`, { method:'POST', headers: authHeaders(), body:fd });
         if (!res.ok) throw new Error(await res.text());
         const job = await res.json();
 
         while (true) {
           await new Promise(r => setTimeout(r, 3000));
-          const st = await (await fetch(`${backendBase}/api/status/${job.job_id}`)).json();
+          const stRes = await fetch(`${backendBase}/api/status/${job.job_id}`, { headers: authHeaders() });
+          if (!stRes.ok) throw new Error(await stRes.text());
+          const st = await stRes.json();
           pMsg.textContent = st.message || '生成中...';
           pPct.textContent = `${st.progress||40}%`; pBar.style.width = `${st.progress||40}%`;
           if (st.state === 'done') {
+            const mediaSrc = withToken(st.video_url);
             oBox.classList.remove('hidden');
-            oBox.innerHTML = `<div class="text-xs font-bold text-[var(--success)]">生成完了（SD 24fps + ステレオ音声）</div>
-              <video src="${backendBase}${st.video_url}" controls autoplay loop class="w-full rounded bg-black"></video>
-              <a href="${backendBase}${st.video_url}" download class="block text-center py-1.5 rounded text-xs font-bold bg-[var(--primary)] text-[var(--primary-foreground)]">MP4 をダウンロード</a>`;
+            oBox.innerHTML = `<div style="font-size:12px; font-weight:700; color:var(--md-success);">生成完了（${curAspect} · ${curRes} · ${curFps}fps + ステレオ音声）</div>
+              <video src="${mediaSrc}" controls autoplay loop style="width:100%; border-radius:8px; background:#000;"></video>
+              <a href="${mediaSrc}" download class="m3-btn m3-btn-filled m3-btn-sm" style="text-decoration:none; width:100%;">MP4 をダウンロード</a>`;
             break;
           }
           if (st.state === 'error') throw new Error(st.error || '生成エラー');
@@ -1569,10 +1601,11 @@
     });
 
     document.getElementById('btn-shutdown').addEventListener('click', async () => {
-      if (!backendOK) { alert('現在 Colab L4 サーバー未接続です。'); return; }
+      if (!backendOK) { showToast('現在 Colab L4 サーバー未接続です'); return; }
       if (!confirm('Google Colab の L4 GPU ランタイムを切断・削除しますか？')) return;
-      await fetch(`${backendBase}/api/shutdown_runtime`, { method:'POST' });
-      alert('ランタイム終了リクエストを送信しました。');
+      const res = await fetch(`${backendBase}/api/shutdown_runtime`, { method:'POST', headers: authHeaders() });
+      if (res.ok) showToast('ランタイム終了リクエストを送信しました');
+      else showToast(`終了エラー: HTTP ${res.status}`);
       testBackend();
     });
 

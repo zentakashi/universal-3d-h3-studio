@@ -1,27 +1,32 @@
 #!/usr/bin/env python3
 """
-Universal 3D x MiniMax H3 (Ref2VA / FL2VA / T2VA SD) One-Stop Studio Server for Google Colab L4
-  - 任意の 3D モデル (.glb/.obj) や任意の参照画像・参照動画・参照音声で利用可能
-  - /api/health: GPU・ComfyUI 稼働状況
-  - /api/generate:
-      * 参照画像 (最大9枚)
-      * 参照動画 (最大3本) -> 自動 ffmpeg SD解像度・24fps・最大5秒リエンコード
-      * 参照音声 (最大3本)
-      * Ref2VA / FL2VA / T2VA モードに応じて ComfyUI ワークフローを動的構築＆投入
-  - /api/status/<job_id>: 進捗ポーリング & 完成 MP4 URL 返却
+Universal 3D x MiniMax H3 + Blender Cycles OptiX One-Stop Studio Server for Google Colab L4
+  - 任意の 3D モデル (.glb/.obj) や Blender シーン (.blend)、参照画像・動画・音声で利用可能
+  - /api/health: GPU・ComfyUI・Blender 稼働状況 + 認証要否
+  - /api/generate: MiniMax H3 (Ref2VA / FL2VA / T2VA) ワークフロー動的構築＆投入
+  - /api/render_blend: Blender Cycles OptiX 静止画・アニメーション描画ジョブ投入
+  - /api/status/<job_id>: 進捗ポーリング & 完成ファイル URL 返却
+  - /api/output/<filename> / /api/render_output/<job_id>/<filename>: 成果物ダウンロード
   - /api/shutdown_runtime: google.colab.runtime.unassign() による安全な L4 ランタイム終了
 """
 
+import collections
+import hmac
 import json
+import mimetypes
 import os
+import re
+import shutil
 import subprocess
 import threading
 import time
 import urllib.request
 import uuid
+import zipfile
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 import uvicorn
 
@@ -30,8 +35,30 @@ COMFY_ROOT = Path(os.environ.get("COMFY_ROOT", "/content/ComfyUI"))
 COMFY_INPUT = COMFY_ROOT / "input"
 COMFY_OUTPUT = COMFY_ROOT / "output"
 STUDIO_HTML = Path(__file__).resolve().parent.parent / "frontend" / "studio.html"
+BLENDER_SCRIPT = Path(__file__).resolve().parent / "blender_render_optix.py"
+STUDIO_API_TOKEN = os.environ.get("STUDIO_API_TOKEN", "").strip()
 
-app = FastAPI(title="Universal 3D x MiniMax H3 Studio")
+
+def _resolve_render_root() -> Path:
+    env_root = os.environ.get("RENDER_ROOT", "").strip()
+    if env_root:
+        return Path(env_root)
+    colab_dir = Path("/content")
+    if colab_dir.exists() and os.access(colab_dir, os.W_OK):
+        return colab_dir / "blender_renders"
+    return Path(__file__).resolve().parent.parent / "renders"
+
+
+RENDER_ROOT = _resolve_render_root()
+
+app = FastAPI(title="Universal 3D x MiniMax H3 & Blender Cycles Studio")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 JOBS: dict[str, dict] = {}
 
 
@@ -55,6 +82,46 @@ def is_comfy_ready() -> bool:
         return False
 
 
+def find_blender_bin() -> str | None:
+    candidates: list[str] = []
+    env_bin = os.environ.get("BLENDER_BIN", "").strip()
+    if env_bin:
+        candidates.append(env_bin)
+    which_bin = shutil.which("blender")
+    if which_bin:
+        candidates.append(which_bin)
+    candidates.extend(["/content/blender/blender", "/usr/local/bin/blender"])
+    for cand in candidates:
+        p = Path(cand)
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    return None
+
+
+def get_blender_version(bin_path: str | None) -> str | None:
+    if not bin_path:
+        return None
+    try:
+        out = subprocess.check_output([bin_path, "--version"], text=True, timeout=3).strip()
+        return out.splitlines()[0] if out else None
+    except Exception:
+        return None
+
+
+def verify_auth(request: Request) -> JSONResponse | None:
+    if not STUDIO_API_TOKEN:
+        return None
+    supplied = ""
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        supplied = auth_header[7:].strip()
+    elif "token" in request.query_params:
+        supplied = request.query_params.get("token", "").strip()
+    if supplied and hmac.compare_digest(supplied, STUDIO_API_TOKEN):
+        return None
+    return JSONResponse({"error": "Unauthorized"}, status_code=401)
+
+
 def find_model(subdir: str, keywords: list[str]) -> str | None:
     folder = COMFY_ROOT / "models" / subdir
     if not folder.exists():
@@ -68,11 +135,11 @@ def find_model(subdir: str, keywords: list[str]) -> str | None:
 
 
 ASPECT_SPECS: dict[str, dict[str, tuple[int, int]]] = {
-    "16:9": {"gen": (1280, 704), "720p": (1280, 720), "1080p": (1920, 1080)},
-    "9:16": {"gen": (704, 1280), "720p": (720, 1280), "1080p": (1080, 1920)},
-    "4:3":  {"gen": (960, 704),  "720p": (960, 720),  "1080p": (1440, 1080)},
-    "3:4":  {"gen": (704, 960),  "720p": (720, 960),  "1080p": (1080, 1440)},
-    "1:1":  {"gen": (736, 736),  "720p": (720, 720),  "1080p": (1080, 1080)},
+    "16:9": {"gen": (1280, 704), "720p": (1280, 720), "1080p": (1920, 1080), "4k": (3840, 2160)},
+    "9:16": {"gen": (704, 1280), "720p": (720, 1280), "1080p": (1080, 1920), "4k": (2160, 3840)},
+    "4:3":  {"gen": (960, 704),  "720p": (960, 720),  "1080p": (1440, 1080), "4k": (2880, 2160)},
+    "3:4":  {"gen": (704, 960),  "720p": (720, 960),  "1080p": (1080, 1440), "4k": (2160, 2880)},
+    "1:1":  {"gen": (736, 736),  "720p": (720, 720),  "1080p": (1080, 1080), "4k": (2160, 2160)},
 }
 
 
@@ -90,6 +157,21 @@ def resolve_video_spec(cfg: dict) -> tuple[int, int, int, int, int]:
     if target_fps not in (24, 30, 60):
         target_fps = 24
     return gen_w, gen_h, target_w, target_h, target_fps
+
+
+def resolve_blender_dimensions(cfg: dict) -> tuple[int, int]:
+    """Return (width, height) override for Blender, or (0, 0) to keep .blend resolution."""
+    w = int(cfg.get("width") or 0)
+    h = int(cfg.get("height") or 0)
+    if w > 0 and h > 0:
+        return w, h
+    aspect = str(cfg.get("aspect_ratio", "scene"))
+    if aspect in ASPECT_SPECS:
+        tier = str(cfg.get("resolution_tier", "1080p")).lower()
+        if tier not in ("720p", "1080p", "4k"):
+            tier = "1080p"
+        return ASPECT_SPECS[aspect][tier]
+    return 0, 0
 
 
 def master_output_video(raw_mp4: Path, target_w: int, target_h: int, target_fps: int) -> Path:
@@ -259,6 +341,192 @@ def poll_job(job_id: str, prompt_id: str, prefix: str, target_w: int, target_h: 
         JOBS[job_id].update({"state": "error", "error": str(e)})
 
 
+def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Path, cfg: dict):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    mode = str(cfg.get("mode", "still")).lower()
+    if mode not in ("still", "animation"):
+        mode = "still"
+    engine = str(cfg.get("engine", "CYCLES")).upper()
+    device = str(cfg.get("device", "OPTIX")).upper()
+    samples = max(1, int(cfg.get("samples", 128)))
+    file_format = str(cfg.get("file_format", "PNG")).upper()
+    if file_format not in ("PNG", "JPEG", "OPEN_EXR"):
+        file_format = "PNG"
+    denoise = 1 if cfg.get("denoise", True) else 0
+    camera = str(cfg.get("camera", "") or "")
+    fps = int(cfg.get("fps") or 0)
+    w, h = resolve_blender_dimensions(cfg)
+
+    cmd = [
+        blender_bin,
+        "--background",
+        str(blend_path),
+        "--python",
+        str(BLENDER_SCRIPT),
+        "--",
+        "--out-dir", str(out_dir),
+        "--mode", mode,
+        "--engine", engine,
+        "--device", device,
+        "--samples", str(samples),
+        "--file-format", file_format,
+        "--denoise", str(denoise),
+    ]
+    if w > 0 and h > 0:
+        cmd.extend(["--width", str(w), "--height", str(h)])
+    if fps > 0:
+        cmd.extend(["--fps", str(fps)])
+    if cfg.get("frame") is not None:
+        cmd.extend(["--frame", str(int(cfg["frame"]))])
+    if cfg.get("frame_start") is not None:
+        cmd.extend(["--frame-start", str(int(cfg["frame_start"]))])
+    if cfg.get("frame_end") is not None:
+        cmd.extend(["--frame-end", str(int(cfg["frame_end"]))])
+    if camera:
+        cmd.extend(["--camera", camera])
+
+    log_tail: collections.deque[str] = collections.deque(maxlen=40)
+    frame_start = cfg.get("frame_start")
+    frame_end = cfg.get("frame_end")
+    total_frames = (
+        max(1, int(frame_end) - int(frame_start) + 1)
+        if mode == "animation" and frame_start is not None and frame_end is not None
+        else None
+    )
+
+    try:
+        JOBS[job_id]["message"] = f"Blender ({engine}/{device}) レンダリング開始..."
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            clean = line.rstrip()
+            if clean:
+                log_tail.append(clean)
+            m_fra = re.search(r"Fra:(\d+)", clean)
+            m_smp = re.search(r"Sample\s+(\d+)/(\d+)", clean)
+            if m_fra or m_smp:
+                cur_fra = int(m_fra.group(1)) if m_fra else None
+                if m_smp:
+                    s_cur, s_tot = int(m_smp.group(1)), max(1, int(m_smp.group(2)))
+                    if mode == "still":
+                        pct = min(92, 10 + int(82 * s_cur / s_tot))
+                    elif total_frames and cur_fra is not None and frame_start is not None:
+                        f_idx = max(0, cur_fra - int(frame_start))
+                        pct = min(92, 10 + int(82 * (f_idx + s_cur / s_tot) / total_frames))
+                    else:
+                        pct = min(90, JOBS[job_id].get("progress", 15))
+                    JOBS[job_id]["progress"] = pct
+                    JOBS[job_id]["message"] = (
+                        f"Frame {cur_fra} · Sample {s_cur}/{s_tot}"
+                        if cur_fra is not None
+                        else f"Sample {s_cur}/{s_tot}"
+                    )
+                elif cur_fra is not None:
+                    JOBS[job_id]["message"] = f"Rendering Frame {cur_fra}..."
+
+        rc = proc.wait()
+        if rc != 0:
+            JOBS[job_id].update({
+                "state": "error",
+                "error": f"Blender exited with code {rc}",
+                "log_tail": list(log_tail),
+            })
+            return
+
+        if mode == "still":
+            cands = sorted(p for p in out_dir.glob("render.*") if p.is_file())
+            if not cands:
+                cands = sorted(p for p in out_dir.iterdir() if p.is_file())
+            if not cands:
+                JOBS[job_id].update({
+                    "state": "error",
+                    "error": "レンダリング画像が見つかりませんでした。",
+                    "log_tail": list(log_tail),
+                })
+                return
+            out_file = cands[0]
+            JOBS[job_id].update({
+                "state": "done",
+                "progress": 100,
+                "message": f"Blender レンダリング完了 ({out_file.name})",
+                "output_url": f"/api/render_output/{job_id}/{out_file.name}",
+                "output_filename": out_file.name,
+                "log_tail": list(log_tail),
+            })
+        else:
+            if file_format == "OPEN_EXR":
+                exrs = sorted(out_dir.glob("frame_*.exr"))
+                if not exrs:
+                    JOBS[job_id].update({
+                        "state": "error",
+                        "error": "EXR 連番フレームが見つかりませんでした。",
+                        "log_tail": list(log_tail),
+                    })
+                    return
+                zip_path = out_dir / "render_frames_exr.zip"
+                with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for fp in exrs:
+                        zf.write(fp, fp.name)
+                JOBS[job_id].update({
+                    "state": "done",
+                    "progress": 100,
+                    "message": f"EXR アニメーション完了 ({len(exrs)} frames)",
+                    "output_url": f"/api/render_output/{job_id}/{zip_path.name}",
+                    "output_filename": zip_path.name,
+                    "log_tail": list(log_tail),
+                })
+            else:
+                ext = "jpg" if file_format == "JPEG" else "png"
+                frames_list = sorted(out_dir.glob(f"frame_*.{ext}"))
+                if not frames_list:
+                    JOBS[job_id].update({
+                        "state": "error",
+                        "error": f"{ext.upper()} 連番フレームが見つかりませんでした。",
+                        "log_tail": list(log_tail),
+                    })
+                    return
+                out_mp4 = out_dir / "render_animation.mp4"
+                enc_fps = fps if fps > 0 else 24
+                JOBS[job_id]["progress"] = 95
+                JOBS[job_id]["message"] = f"MP4 エンコード中 ({len(frames_list)} frames @ {enc_fps}fps)..."
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y",
+                        "-framerate", str(enc_fps),
+                        "-pattern_type", "glob",
+                        "-i", str(out_dir / f"frame_*.{ext}"),
+                        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                        "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p",
+                        str(out_mp4),
+                    ],
+                    check=True,
+                )
+                url = f"/api/render_output/{job_id}/{out_mp4.name}"
+                JOBS[job_id].update({
+                    "state": "done",
+                    "progress": 100,
+                    "message": f"Blender アニメーション完了 ({len(frames_list)} frames @ {enc_fps}fps)",
+                    "output_url": url,
+                    "video_url": url,
+                    "output_filename": out_mp4.name,
+                    "log_tail": list(log_tail),
+                })
+    except Exception as exc:
+        JOBS[job_id].update({
+            "state": "error",
+            "error": str(exc),
+            "log_tail": list(log_tail),
+        })
+    finally:
+        blend_path.unlink(missing_ok=True)
+
+
 @app.get("/", response_class=HTMLResponse)
 def index():
     return STUDIO_HTML.read_text(encoding="utf-8")
@@ -266,11 +534,23 @@ def index():
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "gpu": detect_gpu(), "comfy_ready": is_comfy_ready()}
+    blender_bin = find_blender_bin()
+    return {
+        "status": "ok",
+        "gpu": detect_gpu(),
+        "comfy_ready": is_comfy_ready(),
+        "blender_ready": bool(blender_bin),
+        "blender_version": get_blender_version(blender_bin),
+        "auth_required": bool(STUDIO_API_TOKEN),
+    }
 
 
 @app.post("/api/generate")
 async def generate(request: Request):
+    denied = verify_auth(request)
+    if denied:
+        return denied
+
     COMFY_INPUT.mkdir(parents=True, exist_ok=True)
     form = await request.form()
     cfg = json.loads(str(form.get("config", "{}")))
@@ -323,21 +603,91 @@ async def generate(request: Request):
     return {"job_id": job_id, "prompt_id": prompt_id}
 
 
+@app.post("/api/render_blend")
+async def render_blend(request: Request):
+    denied = verify_auth(request)
+    if denied:
+        return denied
+
+    blender_bin = find_blender_bin()
+    if not blender_bin:
+        return JSONResponse(
+            {"error": "Blender binary not found on Colab L4. Enable INSTALL_BLENDER=True."},
+            status_code=503,
+        )
+
+    form = await request.form()
+    blend_item = form.get("blend_file")
+    if blend_item is None or not hasattr(blend_item, "read"):
+        return JSONResponse({"error": "Missing blend_file in multipart form"}, status_code=400)
+
+    raw_blend = await blend_item.read()
+    if not raw_blend:
+        return JSONResponse({"error": "Uploaded blend_file is empty"}, status_code=400)
+
+    cfg_raw = form.get("config", "{}")
+    try:
+        cfg = json.loads(str(cfg_raw or "{}"))
+    except json.JSONDecodeError as exc:
+        return JSONResponse({"error": f"Invalid config JSON: {exc}"}, status_code=400)
+
+    job_id = f"blend_{uuid.uuid4().hex[:10]}"
+    job_dir = RENDER_ROOT / job_id
+    out_dir = job_dir / "out"
+    job_dir.mkdir(parents=True, exist_ok=True)
+    blend_path = job_dir / "input.blend"
+    blend_path.write_bytes(raw_blend)
+
+    JOBS[job_id] = {
+        "state": "running",
+        "progress": 5,
+        "message": f"Blender シーンを受信しました ({len(raw_blend) / 1024:.1f} KB)",
+    }
+    threading.Thread(
+        target=run_blender_job,
+        args=(job_id, blender_bin, blend_path, out_dir, cfg),
+        daemon=True,
+    ).start()
+    return {"job_id": job_id}
+
+
 @app.get("/api/status/{job_id}")
-def status(job_id: str):
+def status(job_id: str, request: Request):
+    denied = verify_auth(request)
+    if denied:
+        return denied
     return JOBS.get(job_id, {"state": "error", "error": "Unknown job_id"})
 
 
 @app.get("/api/output/{filename}")
-def get_output(filename: str):
+def get_output(filename: str, request: Request):
+    denied = verify_auth(request)
+    if denied:
+        return denied
     target = COMFY_OUTPUT / Path(filename).name
     if not target.exists():
         return JSONResponse({"error": "Not found"}, status_code=404)
     return FileResponse(str(target), media_type="video/mp4", filename=target.name)
 
 
+@app.get("/api/render_output/{job_id}/{filename}")
+def get_render_output(job_id: str, filename: str, request: Request):
+    denied = verify_auth(request)
+    if denied:
+        return denied
+    target = RENDER_ROOT / Path(job_id).name / "out" / Path(filename).name
+    if not target.is_file():
+        return JSONResponse({"error": "Not found"}, status_code=404)
+    mime, _ = mimetypes.guess_type(target.name)
+    return FileResponse(str(target), media_type=mime or "application/octet-stream", filename=target.name)
+
+
 @app.post("/api/shutdown_runtime")
-def shutdown_runtime():
+def shutdown_runtime(request: Request):
+    denied = verify_auth(request)
+    if denied:
+        return denied
+
     def _stop():
         time.sleep(1.0)
         try:
@@ -345,9 +695,11 @@ def shutdown_runtime():
             runtime.unassign()
         except Exception:
             os._exit(0)
+
     threading.Thread(target=_stop, daemon=True).start()
     return {"status": "shutting_down"}
 
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=7860)
+
