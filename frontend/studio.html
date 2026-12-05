@@ -513,6 +513,72 @@
       transition: width 280ms var(--md-ease);
     }
 
+    /* Camera Category Filter & Hover Live Preview Popover */
+    .cam-cat-bar {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+      padding: 3px; border-radius: var(--md-radius-md);
+      background: var(--md-surface-container-low);
+      border: 1px solid var(--md-outline-variant);
+    }
+    .cam-cat-btn {
+      height: 26px; padding: 0 4px; border: 1px solid transparent;
+      border-radius: var(--md-radius-sm);
+      background: transparent; color: var(--md-on-surface-variant);
+      font-size: 10.2px; font-weight: 600; cursor: pointer; white-space: nowrap;
+      transition: background-color 140ms var(--md-ease), color 140ms var(--md-ease), border-color 140ms var(--md-ease);
+    }
+    .cam-cat-btn:hover { color: var(--md-on-surface); background: var(--md-surface-container-high); }
+    .cam-cat-btn.is-active {
+      background: var(--md-accent-soft); color: var(--md-accent-text);
+      border-color: color-mix(in srgb, var(--md-primary) 42%, transparent);
+    }
+    .cam-grid-wrap {
+      max-height: 214px; overflow-y: auto; padding-right: 2px;
+    }
+    .cam-grid-wrap::-webkit-scrollbar { width: 5px; }
+    .cam-grid-wrap::-webkit-scrollbar-thumb { background: var(--md-outline-variant); border-radius: var(--md-radius-sm); }
+    .cam-btn { justify-content: space-between !important; gap: 5px; }
+    .cam-btn-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cam-btn-tag {
+      font-size: 9.2px; font-weight: 600; padding: 1px 5px;
+      border-radius: 4px; flex-shrink: 0;
+      background: var(--md-surface-container-high);
+      color: var(--md-on-surface-variant);
+    }
+    .cam-btn.is-active .cam-btn-tag {
+      background: var(--md-primary); color: var(--md-on-primary);
+    }
+
+    .cam-pop {
+      position: fixed; z-index: 60; width: 272px;
+      border-radius: var(--md-radius-lg);
+      background: var(--md-surface-container);
+      border: 1px solid var(--md-outline-variant);
+      box-shadow: var(--md-elevation-2);
+      overflow: hidden;
+      pointer-events: none;
+      opacity: 0; transform: translateX(6px);
+      transition: opacity 150ms var(--md-ease), transform 150ms var(--md-ease);
+    }
+    .cam-pop.show { opacity: 1; transform: translateX(0); }
+    .cam-pop-stage {
+      position: relative; width: 100%; height: 146px;
+      background: #0a0a0a; border-bottom: 1px solid var(--md-outline-variant);
+    }
+    .cam-pop-stage canvas { display: block; width: 100%; height: 100%; }
+    .cam-pop-badge {
+      position: absolute; top: 8px; left: 8px;
+      padding: 2px 7px; border-radius: 4px;
+      background: rgba(10, 10, 10, 0.78); border: 1px solid rgba(255, 115, 29, 0.45);
+      color: #ff8c42; font-size: 9.8px; font-weight: 600;
+    }
+    .cam-pop-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+    .cam-pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+    .cam-pop-title { font-size: 11.7px; font-weight: 700; color: var(--md-on-surface); }
+    .cam-pop-en { font-size: 9.8px; color: var(--md-on-surface-variant); }
+    .cam-pop-desc { font-size: 10.5px; color: var(--md-on-surface-variant); line-height: 1.48; margin: 0; }
+    .cam-pop-use { font-size: 10px; color: var(--md-accent-text); font-weight: 600; margin-top: 2px; }
+
     /* Responsive Adaptation */
     @media (max-width: 960px) {
       .m3-workspace { flex-direction: column; padding: 10px; gap: 10px; }
@@ -520,6 +586,7 @@
       .m3-inspector { width: 100%; max-height: 52vh; }
       .m3-tag { display: none; }
       .m3-slider { width: 92px; }
+      .cam-pop { display: none; }
     }
   </style>
 </head>
@@ -662,14 +729,18 @@
           <hr class="m3-divider" />
 
           <div class="m3-section">
-            <span class="m3-label">汎用カメラワーク（自動スケール）</span>
-            <div class="m3-grid-2" id="cam-presets">
-              <button data-cam="orbit" type="button" class="cam-btn m3-chip m3-chip-left is-active">360° オービット</button>
-              <button data-cam="dollyIn" type="button" class="cam-btn m3-chip m3-chip-left">ドリーイン</button>
-              <button data-cam="lowTilt" type="button" class="cam-btn m3-chip m3-chip-left">ローアングル上昇</button>
-              <button data-cam="crane" type="button" class="cam-btn m3-chip m3-chip-left">クレーン俯瞰</button>
-              <button data-cam="track" type="button" class="cam-btn m3-chip m3-chip-left">横トラッキング</button>
-              <button data-cam="custom" type="button" class="cam-btn m3-chip m3-chip-left">カスタム KF 再生</button>
+            <div class="m3-section-header">
+              <span class="m3-label">カメラワーク・テンプレート（18種）</span>
+              <span class="m3-label" style="color:var(--md-accent-text)">ホバーでプレビュー</span>
+            </div>
+            <div class="cam-cat-bar" id="cam-cat-bar">
+              <button data-camcat="all" type="button" class="cam-cat-btn is-active">すべて 18</button>
+              <button data-camcat="basic" type="button" class="cam-cat-btn">基本 6</button>
+              <button data-camcat="cinema" type="button" class="cam-cat-btn">映画 6</button>
+              <button data-camcat="product" type="button" class="cam-cat-btn">CM・製品 6</button>
+            </div>
+            <div class="cam-grid-wrap">
+              <div class="m3-grid-2" id="cam-presets"></div>
             </div>
           </div>
 
@@ -871,6 +942,22 @@
       </div>
     </aside>
   </main>
+
+  <!-- Floating Camera Work Live Hover Preview Popover -->
+  <div id="cam-preview-pop" class="cam-pop" aria-hidden="true">
+    <div class="cam-pop-stage">
+      <canvas id="cam-preview-canvas"></canvas>
+      <span id="cam-pop-badge" class="cam-pop-badge">LIVE PREVIEW</span>
+    </div>
+    <div class="cam-pop-body">
+      <div class="cam-pop-head">
+        <span id="cam-pop-title" class="cam-pop-title"></span>
+        <span id="cam-pop-en" class="cam-pop-en mono"></span>
+      </div>
+      <p id="cam-pop-desc" class="cam-pop-desc"></p>
+      <div id="cam-pop-use" class="cam-pop-use"></div>
+    </div>
+  </div>
 
   <script>
   (() => {
@@ -1141,13 +1228,54 @@
     const mix = (a,b,f) => a + (b-a)*f;
     const mix3 = (a,b,f) => [mix(a[0],b[0],f), mix(a[1],b[1],f), mix(a[2],b[2],f)];
 
-    function evalCam(tSec) {
+    const CAM_CAT_LABELS = { basic: '基本', cinema: '映画', product: 'CM・製品' };
+    const CAM_CATALOG = [
+      // Basic (6)
+      { id:'orbit',        category:'basic',   label:'360° オービット',     en:'360° Orbit',            desc:'被写体を中心に一定高度で360度なめらかに周回する基本ショット。',           useCase:'全体紹介・3D確認',       promptHint:'smooth 360-degree orbital camera circling around the subject' },
+      { id:'dollyIn',      category:'basic',   label:'ドリーイン',          en:'Dolly In',              desc:'被写体へ向かってまっすぐ前進し、注目度と没入感を高める定番カット。',       useCase:'導入・フォーカス',       promptHint:'steady cinematic dolly-in camera moving smoothly toward the subject' },
+      { id:'lowTilt',      category:'basic',   label:'ローアングル上昇',     en:'Low-Angle Tilt Up',     desc:'低い視点から見上げながら上昇し、建築物や主役の迫力を強調。',               useCase:'建築・ヒーロー登場',     promptHint:'dramatic low-angle camera tilting upward as it rises' },
+      { id:'crane',        category:'basic',   label:'クレーン俯瞰',        en:'Crane Overlook',        desc:'地上から高所へ弧を描きながら引き上げ、空間全体を俯瞰する動き。',           useCase:'都市・スケール演出',     promptHint:'sweeping crane shot ascending smoothly into an elevated overlook' },
+      { id:'track',        category:'basic',   label:'横トラッキング',      en:'Lateral Tracking',      desc:'被写体と平行に横スライドし、奥行きと立体感（視差）を強調。',               useCase:'街並み・ラインアップ',   promptHint:'smooth lateral tracking slider shot revealing parallax depth' },
+      { id:'custom',       category:'basic',   label:'カスタム KF 再生',    en:'Custom Keyframes',      desc:'自分で登録した2点以上のキーフレーム視点をなめらかに補間再生。',             useCase:'自由演出',               promptHint:'custom keyframed cinematic camera path' },
+      // Cinema Top 6
+      { id:'dollyOut',     category:'cinema',  label:'ドリーアウト',        en:'Dolly Out / Pull Back', desc:'近接状態からゆっくり後退し、周囲の環境や余韻を見せる映画の王道ラスト。',     useCase:'映画エンディング・空間提示', promptHint:'slow cinematic dolly-out pull-back revealing the wider environment' },
+      { id:'dollyZoom',    category:'cinema',  label:'ドリーズーム',        en:'Vertigo / Dolly Zoom',  desc:'後退とズーム（画角変化）を同時実行し、背景が迫る独特の緊張感を演出。',       useCase:'映画クライマックス・衝撃',   promptHint:'dramatic Hitchcockian dolly zoom vertigo effect compressing the background perspective' },
+      { id:'arc180',       category:'cinema',  label:'180° アーク',         en:'180° Cinematic Arc',    desc:'被写体の正面から側面・背面方向へ半円を描いて回り込むドラマチックなカメラ。', useCase:'人物・主役カット',          promptHint:'sweeping 180-degree cinematic arc shot wrapping around the hero subject' },
+      { id:'flyThrough',   category:'cinema',  label:'フライスルー通過',     en:'Dynamic Fly-Through',   desc:'被写体のすぐ脇を低空で勢いよく通り抜けるスピード感あふれる通過ショット。',   useCase:'予告編・アクション・建築PV', promptHint:'dynamic high-speed cinematic fly-through gliding past the subject' },
+      { id:'handheld',     category:'cinema',  label:'手持ちシネマ',        en:'Handheld Push-In',      desc:'カメラマンの呼吸のような微細な揺れを伴いながら近づくリアルな実写感。',       useCase:'ドキュメンタリー・実写映画', promptHint:'organic handheld cinema camera push-in with subtle natural micro-shake' },
+      { id:'dutchPush',    category:'cinema',  label:'ダッチアングル前進',   en:'Dutch Tilt Push',       desc:'水平をわずかに傾けた（ロール角付き）攻めた構図で前進する緊張感ショット。',   useCase:'サスペンス・スポーツCM',    promptHint:'stylized Dutch-angle tilted camera pushing forward with kinetic tension' },
+      // Product & CM Top 6
+      { id:'heroReveal',   category:'product', label:'ヒーローリビール',     en:'Hero Low-to-High',      desc:'極低角度から回り込みつつ上昇し、主役プロダクトを堂々と見せるCM王道。',       useCase:'新製品発表・フラッグシップCM', promptHint:'luxury commercial hero reveal rising from an ultra-low angle into a bold front showcase' },
+      { id:'turntable',    category:'product', label:'ターンテーブル 180°', en:'Product Turntable',     desc:'正面を中心に左右へ美しく半周回転し、製品のプロポーションを的確に伝える。',   useCase:'ガジェット・コスメ・EC動画',  promptHint:'clean studio product turntable smoothly rotating 180 degrees at eye level' },
+      { id:'topDown',      category:'product', label:'トップダウン俯瞰',     en:'Top-Down Flat Lay',     desc:'真上からの俯瞰アングルでゆっくり回転＋微ズームする洗練された構成。',         useCase:'料理・ガジェット・パッケージCM', promptHint:'overhead top-down flat-lay camera slowly rotating with a subtle push-in' },
+      { id:'whipPan',      category:'product', label:'ウィップパン',        en:'CM Whip Pan',           desc:'横方向へ急加速パンしてから被写体へビタッと止まる、テンポの良いCMカット。',   useCase:'SNS広告・リズム切替',        promptHint:'energetic commercial whip-pan sweeping rapidly into a crisp hero lock-on' },
+      { id:'spiralAscend', category:'product', label:'スパイラル上昇',      en:'Helical Ascent',        desc:'螺旋を描きながら上昇・ズームアウトし、高級感と壮大さを同時に演出。',         useCase:'ブランドムービー・建築PV',   promptHint:'graceful helical spiral camera ascending and widening around the subject' },
+      { id:'macroGlide',   category:'product', label:'マクロ極接写',        en:'Macro Detail Glide',    desc:'被写体表面スレスレを極低速でなめるようにスライドし、質感やエッジを際立たせる。', useCase:'時計・車・素材ディテールCM', promptHint:'ultra-close macro slider glide skimming slowly across fine surface details and edges' },
+    ];
+    const CAM_MAP = Object.fromEntries(CAM_CATALOG.map(m => [m.id, m]));
+
+    function applyRollUp(pos, tgt, baseUp, rollDeg) {
+      if (!rollDeg) return baseUp;
+      const rad = rollDeg * Math.PI / 180;
+      let fx = tgt[0]-pos[0], fy = tgt[1]-pos[1], fz = tgt[2]-pos[2];
+      const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+      // right = normalize(f x up)
+      let rx = fy*baseUp[2]-fz*baseUp[1], ry = fz*baseUp[0]-fx*baseUp[2], rz = fx*baseUp[1]-fy*baseUp[0];
+      const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+      // trueUp = r x f
+      const ux = ry*fz-rz*fy, uy = rz*fx-rx*fz, uz = rx*fy-ry*fx;
+      const cs = Math.cos(rad), sn = Math.sin(rad);
+      return [ux*cs + rx*sn, uy*cs + ry*sn, uz*cs + rz*sn];
+    }
+
+    function evalCamFor(mode, tSec) {
       const u = ((tSec % 10) + 10) / 10 % 1;
       const e = smooth(u);
       const r = sceneRadius * 1.55;
       const c = sceneCenter;
+      const meta = CAM_MAP[mode] || CAM_MAP.orbit;
 
-      if (camMode === 'custom' && customKFs.length >= 2) {
+      if (mode === 'custom' && customKFs.length >= 2) {
         const segs = customKFs.length - 1;
         const scaled = e * segs;
         const idx = Math.min(segs - 1, Math.floor(scaled));
@@ -1157,26 +1285,93 @@
         const tg = mix3(a.target, b.target, f);
         return {
           pos: [tg[0]+Math.sin(yw)*Math.cos(pt)*ds, Math.max(0.5, tg[1]+Math.sin(pt)*ds), tg[2]+Math.cos(yw)*Math.cos(pt)*ds],
-          tgt: tg, lbl: `カスタム KF (${customKFs.length}点)`
+          tgt: tg, lbl: `カスタム KF (${customKFs.length}点)`, fov: 46, roll: 0, up: [0,1,0]
         };
       }
-      if (camMode === 'dollyIn') {
+      if (mode === 'dollyIn') {
         const d = mix(r * 1.45, r * 0.65, e);
-        return { pos: [c[0]+d*0.25, c[1]+mix(1.2, 2.2, e), c[2]+d], tgt: [c[0], c[1]+0.6, c[2]], lbl: 'ドリーイン' };
+        return { pos: [c[0]+d*0.22, c[1]+mix(1.2, 2.0, e), c[2]+d], tgt: [c[0], c[1]+0.5, c[2]], lbl: meta.label, fov: 46, roll: 0, up: [0,1,0] };
       }
-      if (camMode === 'lowTilt') {
-        return { pos: [c[0]-r*0.25, mix(0.8, c[1]+3.5, e), c[2]+mix(r*1.15, r*0.75, e)], tgt: [c[0], mix(c[1]-1.0, c[1]+3.2, e), c[2]], lbl: 'ローアングル上昇' };
+      if (mode === 'lowTilt') {
+        return { pos: [c[0]-r*0.25, mix(0.8, c[1]+3.5, e), c[2]+mix(r*1.15, r*0.75, e)], tgt: [c[0], mix(c[1]-1.0, c[1]+3.2, e), c[2]], lbl: meta.label, fov: 46, roll: 0, up: [0,1,0] };
       }
-      if (camMode === 'crane') {
+      if (mode === 'crane') {
         const a = mix(-0.4, 0.7, e);
-        return { pos: [c[0]+Math.sin(a)*r*1.1, mix(2.5, r*1.15, e), c[2]+Math.cos(a)*r*1.1], tgt: c, lbl: 'クレーン俯瞰' };
+        return { pos: [c[0]+Math.sin(a)*r*1.1, mix(2.5, r*1.15, e), c[2]+Math.cos(a)*r*1.1], tgt: c, lbl: meta.label, fov: 46, roll: 0, up: [0,1,0] };
       }
-      if (camMode === 'track') {
-        return { pos: [c[0]+mix(-r*0.95, r*0.95, e), c[1]+1.6, c[2]+r*0.95], tgt: [c[0]+mix(-1.5,1.5,e), c[1]+0.5, c[2]], lbl: '横トラッキング' };
+      if (mode === 'track') {
+        return { pos: [c[0]+mix(-r*0.95, r*0.95, e), c[1]+1.6, c[2]+r*0.95], tgt: [c[0]+mix(-1.5,1.5,e), c[1]+0.5, c[2]], lbl: meta.label, fov: 46, roll: 0, up: [0,1,0] };
       }
-      // orbit
+      if (mode === 'dollyOut') {
+        const d = mix(r * 0.58, r * 1.62, e);
+        return { pos: [c[0]-d*0.18, c[1]+mix(1.1, 3.6, e), c[2]+d], tgt: [c[0], c[1]+0.4, c[2]], lbl: meta.label, fov: 46, roll: 0, up: [0,1,0] };
+      }
+      if (mode === 'dollyZoom') {
+        // True Hitchcock Vertigo effect: distance & FOV move inversely so subject height stays steady while background warps
+        const fov = mix(64, 24, e);
+        const halfTan = Math.tan((fov * Math.PI / 180) * 0.5);
+        const d = (r * 0.42) / halfTan;
+        return { pos: [c[0]+0.6, c[1]+1.4, c[2]+d], tgt: [c[0], c[1]+0.6, c[2]], lbl: meta.label, fov, roll: 0, up: [0,1,0] };
+      }
+      if (mode === 'arc180') {
+        const a = mix(-Math.PI * 0.5, Math.PI * 0.5, e);
+        return { pos: [c[0]+Math.sin(a)*r*0.92, c[1]+mix(1.6, 2.8, Math.sin(e*Math.PI)), c[2]+Math.cos(a)*r*0.92], tgt: [c[0], c[1]+0.5, c[2]], lbl: meta.label, fov: 44, roll: 0, up: [0,1,0] };
+      }
+      if (mode === 'flyThrough') {
+        const z = mix(r * 1.45, -r * 1.15, e);
+        const x = c[0] + Math.sin(e * Math.PI) * r * 0.36 + r * 0.16;
+        const y = mix(1.3, c[1] + 2.8, e);
+        return { pos: [x, y, c[2]+z], tgt: [c[0], c[1]+0.8, c[2]+z-6.0], lbl: meta.label, fov: 54, roll: Math.sin(e*Math.PI)*-7, up: [0,1,0] };
+      }
+      if (mode === 'handheld') {
+        const d = mix(r * 1.08, r * 0.72, e);
+        const sx = Math.sin(u*Math.PI*6)*0.22 + Math.cos(u*Math.PI*14)*0.09;
+        const sy = Math.cos(u*Math.PI*8)*0.18 + Math.sin(u*Math.PI*18)*0.07;
+        const roll = Math.sin(u*Math.PI*6)*1.8;
+        return { pos: [c[0]+r*0.18+sx, c[1]+1.5+sy, c[2]+d], tgt: [c[0]+sx*0.4, c[1]+0.8+sy*0.4, c[2]], lbl: meta.label, fov: 44, roll, up: [0,1,0] };
+      }
+      if (mode === 'dutchPush') {
+        const d = mix(r * 1.32, r * 0.66, e);
+        const roll = mix(-16, -7, e);
+        return { pos: [c[0]-r*0.24, c[1]+mix(0.9, 1.9, e), c[2]+d], tgt: [c[0], c[1]+0.7, c[2]], lbl: meta.label, fov: 48, roll, up: [0,1,0] };
+      }
+      if (mode === 'heroReveal') {
+        const a = mix(-0.85, 0.28, e);
+        const d = mix(r * 0.78, r * 1.05, e);
+        return { pos: [c[0]+Math.sin(a)*d, mix(0.6, c[1]+3.2, e), c[2]+Math.cos(a)*d], tgt: [c[0], mix(c[1]+1.8, c[1]+0.5, e), c[2]], lbl: meta.label, fov: 42, roll: 0, up: [0,1,0] };
+      }
+      if (mode === 'turntable') {
+        const a = mix(-Math.PI * 0.55, Math.PI * 0.55, e);
+        return { pos: [c[0]+Math.sin(a)*r*0.88, c[1]+2.2, c[2]+Math.cos(a)*r*0.88], tgt: [c[0], c[1]+0.3, c[2]], lbl: meta.label, fov: 40, roll: 0, up: [0,1,0] };
+      }
+      if (mode === 'topDown') {
+        const a = u * Math.PI * 1.25;
+        const h = mix(r * 1.35, r * 0.92, e);
+        return { pos: [c[0]+Math.sin(a)*0.8, c[1]+h, c[2]+Math.cos(a)*0.8], tgt: [c[0], c[1], c[2]], lbl: meta.label, fov: 44, roll: 0, up: [Math.sin(a), 0, Math.cos(a)] };
+      }
+      if (mode === 'whipPan') {
+        // Fast cubic whip in first 35%, then crisp settle onto hero
+        const whip = u < 0.35 ? Math.pow(u / 0.35, 3) * 0.85 : 0.85 + smooth((u - 0.35) / 0.65) * 0.15;
+        const panX = mix(-r * 1.35, 0, whip);
+        const camX = mix(-r * 0.55, r * 0.14, whip);
+        return { pos: [c[0]+camX, c[1]+1.8, c[2]+r*0.92], tgt: [c[0]+panX, c[1]+0.6, c[2]], lbl: meta.label, fov: 46, roll: u < 0.35 ? -5 * Math.sin((u/0.35)*Math.PI) : 0, up: [0,1,0] };
+      }
+      if (mode === 'spiralAscend') {
+        const a = u * Math.PI * 2.5;
+        const rad = mix(r * 0.78, r * 1.25, e);
+        return { pos: [c[0]+Math.sin(a)*rad, mix(1.4, r*0.98, e), c[2]+Math.cos(a)*rad], tgt: [c[0], c[1]+0.4, c[2]], lbl: meta.label, fov: 46, roll: 0, up: [0,1,0] };
+      }
+      if (mode === 'macroGlide') {
+        const x = mix(-r * 0.36, r * 0.36, e);
+        return { pos: [c[0]+x, c[1]+1.35, c[2]+r*0.48], tgt: [c[0]+x*0.35, c[1]+1.15, c[2]+0.5], lbl: meta.label, fov: 32, roll: 0, up: [0,1,0] };
+      }
+      // orbit (default)
       const ang = u * Math.PI * 2;
-      return { pos: [c[0]+Math.sin(ang)*r, c[1]+4.2, c[2]+Math.cos(ang)*r], tgt: c, lbl: '360° オービット' };
+      return { pos: [c[0]+Math.sin(ang)*r, c[1]+4.2, c[2]+Math.cos(ang)*r], tgt: c, lbl: meta.label, fov: 46, roll: 0, up: [0,1,0] };
+    }
+
+    function evalCam(tSec) {
+      return evalCamFor(camMode, tSec);
     }
 
     // Material 3 Snackbar Helper & Play/Pause SVG Icon Sync
@@ -1438,13 +1633,213 @@
       }
     });
 
-    // Preset Chips
+    // Preset Chips + Dynamic 18-Camera Template Catalog & Live Hover Preview
     const toggleGroup = (sel, activeBtn) => {
       document.querySelectorAll(sel).forEach(b => b.classList.toggle('is-active', b === activeBtn));
     };
     document.querySelectorAll('.scene-btn').forEach(b => b.addEventListener('click', () => { toggleGroup('.scene-btn', b); loadPresetScene(b.dataset.scene); }));
-    document.querySelectorAll('.cam-btn').forEach(b => b.addEventListener('click', () => { toggleGroup('.cam-btn', b); camMode=b.dataset.cam; manualCam=false; isPlaying=true; updatePlayIcon(); }));
     document.querySelectorAll('.light-btn').forEach(b => b.addEventListener('click', () => { toggleGroup('.light-btn', b); curLight=b.dataset.light; }));
+
+    let curCamCat = 'all', hoverCamId = null, hoverRaf = 0, hoverT0 = 0;
+    const camPop = document.getElementById('cam-preview-pop');
+    const camPopCanvas = document.getElementById('cam-preview-canvas');
+    const camPopCtx = camPopCanvas.getContext('2d');
+
+    function projectPt(vp, p, w, h) {
+      const x = vp[0]*p[0] + vp[4]*p[1] + vp[8]*p[2]  + vp[12];
+      const y = vp[1]*p[0] + vp[5]*p[1] + vp[9]*p[2]  + vp[13];
+      const z = vp[2]*p[0] + vp[6]*p[1] + vp[10]*p[2] + vp[14];
+      const cw = vp[3]*p[0] + vp[7]*p[1] + vp[11]*p[2] + vp[15];
+      if (cw <= 0.05) return null;
+      return [(x / cw * 0.5 + 0.5) * w, (1 - (y / cw * 0.5 + 0.5)) * h, z / cw];
+    }
+
+    function drawCamPreviewFrame(mode, tSec) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cw = 272, ch = 146;
+      if (camPopCanvas.width !== cw * dpr || camPopCanvas.height !== ch * dpr) {
+        camPopCanvas.width = cw * dpr; camPopCanvas.height = ch * dpr;
+      }
+      const ctx = camPopCtx;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.fillStyle = '#090909';
+      ctx.fillRect(0, 0, cw, ch);
+
+      const ev = evalCamFor(mode, tSec);
+      const upVec = applyRollUp(ev.pos, ev.tgt, ev.up || [0,1,0], ev.roll || 0);
+      const vp = M4.mul(M4.persp((ev.fov || 46) * Math.PI / 180, cw / ch, 0.2, 220), M4.lookAt(ev.pos, ev.tgt, upVec));
+
+      // Draw crisp monochrome studio floor grid
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let g = -12; g <= 12; g += 3) {
+        const a1 = projectPt(vp, [g, 0, -12], cw, ch), b1 = projectPt(vp, [g, 0, 12], cw, ch);
+        if (a1 && b1) { ctx.moveTo(a1[0], a1[1]); ctx.lineTo(b1[0], b1[1]); }
+        const a2 = projectPt(vp, [-12, 0, g], cw, ch), b2 = projectPt(vp, [12, 0, g], cw, ch);
+        if (a2 && b2) { ctx.moveTo(a2[0], a2[1]); ctx.lineTo(b2[0], b2[1]); }
+      }
+      ctx.stroke();
+
+      // Draw hero 3D subject block (with orange front highlight face) + flanking reference blocks
+      const boxes = [
+        { cx:0,    cy:2.6, cz:0,    sx:3.4, sy:5.2, sz:3.0, hero:true },
+        { cx:-4.4, cy:1.7, cz:-1.4, sx:2.4, sy:3.4, sz:2.4, hero:false },
+        { cx:4.2,  cy:3.0, cz:-1.8, sx:2.6, sy:6.0, sz:2.6, hero:false },
+      ];
+      for (const b of boxes) {
+        const hx=b.sx/2, hy=b.sy/2, hz=b.sz/2;
+        const v = [
+          [b.cx-hx, b.cy-hy, b.cz+hz], [b.cx+hx, b.cy-hy, b.cz+hz], [b.cx+hx, b.cy+hy, b.cz+hz], [b.cx-hx, b.cy+hy, b.cz+hz],
+          [b.cx-hx, b.cy-hy, b.cz-hz], [b.cx+hx, b.cy-hy, b.cz-hz], [b.cx+hx, b.cy+hy, b.cz-hz], [b.cx-hx, b.cy+hy, b.cz-hz],
+        ].map(pt => projectPt(vp, pt, cw, ch));
+        if (v.some(p => !p)) continue;
+
+        // Fill subtle hero front face in orange tint so orientation/angle is crystal clear
+        if (b.hero) {
+          ctx.fillStyle = 'rgba(255, 115, 29, 0.22)';
+          ctx.beginPath();
+          ctx.moveTo(v[0][0], v[0][1]); ctx.lineTo(v[1][0], v[1][1]);
+          ctx.lineTo(v[2][0], v[2][1]); ctx.lineTo(v[3][0], v[3][1]);
+          ctx.closePath(); ctx.fill();
+        }
+        ctx.strokeStyle = b.hero ? '#f2f2f2' : 'rgba(255,255,255,0.34)';
+        ctx.lineWidth = b.hero ? 1.4 : 1;
+        const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+        ctx.beginPath();
+        for (const [i,j] of edges) { ctx.moveTo(v[i][0], v[i][1]); ctx.lineTo(v[j][0], v[j][1]); }
+        ctx.stroke();
+        if (b.hero) {
+          ctx.strokeStyle = '#ff731d';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(v[0][0], v[0][1]); ctx.lineTo(v[1][0], v[1][1]);
+          ctx.lineTo(v[2][0], v[2][1]); ctx.lineTo(v[3][0], v[3][1]);
+          ctx.closePath(); ctx.stroke();
+        }
+      }
+
+      // Top-right Mini Orbital Trajectory Radar (shows full 3D path in orange)
+      const rx = cw - 66, ry = 8, rw = 58, rh = 52;
+      ctx.fillStyle = 'rgba(12, 12, 12, 0.86)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.roundRect(rx, ry, rw, rh, 6); ctx.fill(); ctx.stroke();
+      const rcx = rx + rw/2, rcy = ry + rh/2 + 2;
+      const scaleR = 1.05 / Math.max(1, sceneRadius * 0.11);
+      // Center subject dot
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(rcx - 2, rcy - 2, 4, 4);
+      // Full trajectory loop
+      ctx.strokeStyle = 'rgba(255, 115, 29, 0.55)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      for (let s = 0; s <= 36; s++) {
+        const pt = evalCamFor(mode, (s / 36) * 10).pos;
+        const px = rcx + Math.max(-23, Math.min(23, (pt[0] - sceneCenter[0]) * 0.9));
+        const py = rcy + Math.max(-19, Math.min(19, (pt[2] - sceneCenter[2]) * 0.9));
+        if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      // Current camera dot + sightline
+      const curPx = rcx + Math.max(-23, Math.min(23, (ev.pos[0] - sceneCenter[0]) * 0.9));
+      const curPy = rcy + Math.max(-19, Math.min(19, (ev.pos[2] - sceneCenter[2]) * 0.9));
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.beginPath(); ctx.moveTo(curPx, curPy); ctx.lineTo(rcx, rcy); ctx.stroke();
+      ctx.fillStyle = '#ff731d';
+      ctx.beginPath(); ctx.arc(curPx, curPy, 3.2, 0, Math.PI * 2); ctx.fill();
+
+      // Bottom-left live telemetry (FOV / ROLL / progress bar)
+      const prog = ((tSec % 10) + 10) / 10 % 1;
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.fillRect(8, ch - 8, cw - 16, 2.5);
+      ctx.fillStyle = '#ff731d';
+      ctx.fillRect(8, ch - 8, (cw - 16) * prog, 2.5);
+
+      ctx.fillStyle = 'rgba(242,242,242,0.82)';
+      ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const rollTxt = ev.roll ? ` · ROLL ${ev.roll.toFixed(0)}°` : '';
+      ctx.fillText(`FOV ${Math.round(ev.fov || 46)}°${rollTxt}`, 8, ch - 14);
+      ctx.restore();
+    }
+
+    function positionCamPop(anchorEl) {
+      if (!anchorEl) return;
+      const rect = anchorEl.getBoundingClientRect();
+      const panelRect = document.querySelector('.m3-inspector')?.getBoundingClientRect() || rect;
+      const popW = 272, popH = 228;
+      let left = panelRect.left - popW - 12;
+      if (left < 12) left = Math.min(window.innerWidth - popW - 12, panelRect.right + 12);
+      let top = rect.top - 52;
+      top = Math.max(64, Math.min(window.innerHeight - popH - 14, top));
+      camPop.style.left = `${Math.round(left)}px`;
+      camPop.style.top = `${Math.round(top)}px`;
+    }
+
+    function showCamPreview(mode, anchorEl, fixedT) {
+      const meta = CAM_MAP[mode];
+      if (!meta) return;
+      hoverCamId = mode;
+      document.getElementById('cam-pop-badge').textContent = `${CAM_CAT_LABELS[meta.category] || '基本'} · PREVIEW`;
+      document.getElementById('cam-pop-title').textContent = meta.label;
+      document.getElementById('cam-pop-en').textContent = meta.en;
+      document.getElementById('cam-pop-desc').textContent = meta.desc;
+      document.getElementById('cam-pop-use').textContent = `おすすめ用途: ${meta.useCase}`;
+      positionCamPop(anchorEl || document.querySelector(`.cam-btn[data-cam="${mode}"]`) || document.getElementById('cam-presets'));
+      camPop.classList.add('show');
+      cancelAnimationFrame(hoverRaf);
+      hoverT0 = performance.now();
+      if (typeof fixedT === 'number') {
+        drawCamPreviewFrame(mode, fixedT);
+        return;
+      }
+      const tick = (now) => {
+        if (hoverCamId !== mode) return;
+        const tSec = ((now - hoverT0) * 0.0028) % 10; // smooth 3.5s full preview cycle
+        drawCamPreviewFrame(mode, tSec);
+        hoverRaf = requestAnimationFrame(tick);
+      };
+      drawCamPreviewFrame(mode, 2.5);
+      if (!isManual) hoverRaf = requestAnimationFrame(tick);
+    }
+
+    function hideCamPreview() {
+      hoverCamId = null;
+      cancelAnimationFrame(hoverRaf);
+      camPop.classList.remove('show');
+    }
+
+    function renderCamPresets() {
+      const container = document.getElementById('cam-presets');
+      const items = curCamCat === 'all' ? CAM_CATALOG : CAM_CATALOG.filter(m => m.category === curCamCat);
+      container.innerHTML = items.map(m => `
+        <button data-cam="${m.id}" type="button" class="cam-btn m3-chip m3-chip-left ${camMode === m.id ? 'is-active' : ''}">
+          <span class="cam-btn-title">${m.label}</span>
+          <span class="cam-btn-tag">${CAM_CAT_LABELS[m.category]}</span>
+        </button>
+      `).join('');
+      container.querySelectorAll('.cam-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          camMode = b.dataset.cam;
+          manualCam = false; isPlaying = true; seqT = 0;
+          updatePlayIcon();
+          toggleGroup('.cam-btn', b);
+          showToast(`カメラワーク: ${CAM_MAP[camMode]?.label || camMode}`);
+        });
+        b.addEventListener('mouseenter', () => showCamPreview(b.dataset.cam, b));
+        b.addEventListener('focus', () => showCamPreview(b.dataset.cam, b));
+        b.addEventListener('mouseleave', hideCamPreview);
+        b.addEventListener('blur', hideCamPreview);
+      });
+    }
+    document.querySelectorAll('.cam-cat-btn').forEach(b => b.addEventListener('click', () => {
+      curCamCat = b.dataset.camcat;
+      toggleGroup('.cam-cat-btn', b);
+      hideCamPreview();
+      renderCamPresets();
+    }));
+    renderCamPresets();
 
     document.querySelectorAll('.aspect-btn').forEach(b => b.addEventListener('click', () => {
       curAspect = b.dataset.aspect; toggleGroup('.aspect-btn', b); updateSpecUI();
@@ -1485,6 +1880,10 @@
         if (refVids.length) lines.push(`Follow the exact camera motion, pacing, and layout from ${refVids.map((_,i)=>`<Video ${i+1}>`).join(', ')}.`);
         if (refImgs.length) lines.push(`Preserve the subject appearance, architectural details, and visual identity shown in ${refImgs.map((_,i)=>`<Picture ${i+1}>`).join(', ')}.`);
         if (refAuds.length) lines.push(`Match the audio style and voice/timbre from ${refAuds.map((_,i)=>`<Audio ${i+1}>`).join(', ')}.`);
+      }
+      const camMeta = CAM_MAP[camMode];
+      if (camMeta && camMeta.promptHint && (!refVids.length || h3Mode !== 'ref2va')) {
+        lines.push(`Camera work: ${camMeta.promptHint}.`);
       }
       lines.push(style);
       document.getElementById('txt-prompt').value = lines.join('\n');
@@ -1630,13 +2029,15 @@
       if (isPlaying) { seqT = (seqT + dt) % 10; tlSlider.value = seqT.toFixed(2); }
       document.getElementById('tl-lbl').textContent = `${seqT.toFixed(1)}s`;
 
-      let pos, tgt;
+      let pos, tgt, fov = 46, roll = 0, upVec = [0, 1, 0];
       if (manualCam) {
         pos = [target[0]+Math.sin(yaw)*Math.cos(pitch)*dist, Math.max(0.5, target[1]+Math.sin(pitch)*dist), target[2]+Math.cos(yaw)*Math.cos(pitch)*dist];
         tgt = target;
         document.getElementById('cam-badge').textContent = 'カメラ: 手動オービット';
       } else {
         const ev = evalCam(seqT); pos = ev.pos; tgt = ev.tgt;
+        fov = ev.fov || 46; roll = ev.roll || 0;
+        upVec = applyRollUp(pos, tgt, ev.up || [0, 1, 0], roll);
         document.getElementById('cam-badge').textContent = `カメラ: ${ev.lbl}`;
       }
 
@@ -1646,7 +2047,7 @@
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.DEPTH_TEST);
 
-      const vp = M4.mul(M4.persp(46*Math.PI/180, w/h, 0.2, 220), M4.lookAt(pos, tgt, [0,1,0]));
+      const vp = M4.mul(M4.persp(fov * Math.PI / 180, w / h, 0.2, 220), M4.lookAt(pos, tgt, upVec));
       gl.useProgram(prog);
       gl.uniformMatrix4fv(U.vp, false, vp);
       gl.uniform3fv(U.cam, pos);
@@ -1663,7 +2064,7 @@
       lastT = now;
     }
     if (!isManual) requestAnimationFrame(loop);
-    window.__UNIVERSAL_STUDIO__ = { renderFrame, loadPresetScene };
+    window.__UNIVERSAL_STUDIO__ = { renderFrame, loadPresetScene, showCamPreview, hideCamPreview, CAM_CATALOG };
   })();
   </script>
 </body>

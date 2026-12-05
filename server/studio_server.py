@@ -35,6 +35,7 @@ COMFY_ROOT = Path(os.environ.get("COMFY_ROOT", "/content/ComfyUI"))
 COMFY_INPUT = COMFY_ROOT / "input"
 COMFY_OUTPUT = COMFY_ROOT / "output"
 STUDIO_HTML = Path(__file__).resolve().parent.parent / "frontend" / "studio.html"
+CAMERA_PRESETS_PATH = Path(__file__).resolve().parent.parent / "templates" / "camera_presets.json"
 BLENDER_SCRIPT = Path(__file__).resolve().parent / "blender_render_optix.py"
 STUDIO_API_TOKEN = os.environ.get("STUDIO_API_TOKEN", "").strip()
 
@@ -543,6 +544,13 @@ def health():
         "blender_version": get_blender_version(blender_bin),
         "auth_required": bool(STUDIO_API_TOKEN),
     }
+
+
+@app.get("/api/camera_presets")
+def camera_presets():
+    if not CAMERA_PRESETS_PATH.is_file():
+        return JSONResponse({"error": "camera_presets.json not found"}, status_code=404)
+    return JSONResponse(json.loads(CAMERA_PRESETS_PATH.read_text(encoding="utf-8")))
 
 
 @app.post("/api/generate")

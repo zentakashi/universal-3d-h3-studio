@@ -11,9 +11,11 @@
 ```text
 universal-3d-h3-studio/
 ├── frontend/
-│   └── studio.html                      # Material Design 3 完結型 汎用 Studio Web UI
+│   └── studio.html                      # モノクロ＋オレンジ 完結型 汎用 Studio Web UI
+├── templates/
+│   └── camera_presets.json              # カメラワーク18種（基本6＋映画6＋CM/製品6）定義カタログ
 ├── server/
-│   ├── studio_server.py                 # FastAPI 統合サーバー (MiniMax H3 + Blender Cycles OptiX + Bearer Auth)
+│   ├── studio_server.py                 # FastAPI 統合サーバー (MiniMax H3 + Blender Cycles OptiX + /api/camera_presets)
 │   └── blender_render_optix.py          # Colab L4 用ヘッドレス Blender Cycles OptiX レンダラー
 ├── mcp/
 │   ├── blender_colab_mcp.py             # 標準ライブラリのみで動くローカル MCP サーバー (stdio)
@@ -28,9 +30,12 @@ universal-3d-h3-studio/
 
 ## 主な機能
 
-### 1. Universal 3D × MiniMax H3 Studio Web UI（Material Design 3）
+### 1. Universal 3D × MiniMax H3 Studio Web UI（モノクロ＋オレンジ差し色）
 - **汎用 3D ローダー & プリセット**：任意の `.glb` / `.obj` をドラッグ＆ドロップで読込・自動スケール調整。ダーク / ライトテーマ切替対応。
-- **汎用カメラワーク & カスタム KF**：モデルサイズ自動追従の 5 種プリセット ＋ 任意の視点を登録・補間するキーフレーム機能。
+- **カメラワーク・テンプレート 18 種 & ホバー 3D ライブプレビュー**：
+  - カテゴリ別フィルター（`基本 6` / `映画 6` / `CM・製品 6`）と、マウスオーバーで **リアルタイム 3D 視点アニメーション＋軌道レーダー＋FOV/ROLL 表示** を確認できるフローティングプレビューを搭載。
+  - `templates/camera_presets.json`（および `GET /api/camera_presets`）に全 18 種の定義とプロンプトヒントを収録。
+  - `+ 現在視点を追加` で任意の視点列を登録・補間するカスタム・キーフレーム機能付き。
 - **マルチモーダル参照管理**：3D ビューのライブ・ビューファインダー付きキャプチャ (`<Picture 1..9>`)、5 秒録画 (`<Video 1..3>`)、音声 (`<Audio 1..3>`)。
 - **画面比率・解像度・FPS 選択**：
   - 画面比率：`16:9` / `9:16` / `4:3` / `3:4` / `1:1`

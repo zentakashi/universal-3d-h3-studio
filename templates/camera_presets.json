@@ -1,0 +1,174 @@
+{
+  "version": "1.1.0",
+  "description": "Universal 3D x MiniMax H3 Studio — Camera Work Template Catalog (6 Basic + 12 Cinema/Product/CM Top Templates)",
+  "categories": [
+    { "id": "all", "label": "すべて" },
+    { "id": "basic", "label": "基本" },
+    { "id": "cinema", "label": "映画" },
+    { "id": "product", "label": "プロダクト・CM" }
+  ],
+  "presets": [
+    {
+      "id": "orbit",
+      "category": "basic",
+      "label": "360° オービット",
+      "en": "360° Orbit",
+      "desc": "被写体を中心に一定高度で360度なめらかに周回する基本ショット。",
+      "useCase": "全体紹介・3D確認",
+      "promptHint": "smooth 360-degree orbital camera circling around the subject"
+    },
+    {
+      "id": "dollyIn",
+      "category": "basic",
+      "label": "ドリーイン",
+      "en": "Dolly In",
+      "desc": "被写体へ向かってまっすぐ前進し、注目度と没入感を高める定番カット。",
+      "useCase": "導入・フォーカス",
+      "promptHint": "steady cinematic dolly-in camera moving smoothly toward the subject"
+    },
+    {
+      "id": "lowTilt",
+      "category": "basic",
+      "label": "ローアングル上昇",
+      "en": "Low-Angle Tilt Up",
+      "desc": "低い視点から見上げながら上昇し、建築物や主役の迫力を強調。",
+      "useCase": "建築・ヒーロー登場",
+      "promptHint": "dramatic low-angle camera tilting upward as it rises"
+    },
+    {
+      "id": "crane",
+      "category": "basic",
+      "label": "クレーン俯瞰",
+      "en": "Crane Overlook",
+      "desc": "地上から高所へ弧を描きながら引き上げ、空間全体を俯瞰する動き。",
+      "useCase": "都市・スケール演出",
+      "promptHint": "sweeping crane shot ascending smoothly into an elevated overlook"
+    },
+    {
+      "id": "track",
+      "category": "basic",
+      "label": "横トラッキング",
+      "en": "Lateral Tracking",
+      "desc": "被写体と平行に横スライドし、奥行きと立体感（視差）を強調。",
+      "useCase": "街並み・ラインアップ",
+      "promptHint": "smooth lateral tracking slider shot revealing parallax depth"
+    },
+    {
+      "id": "custom",
+      "category": "basic",
+      "label": "カスタム KF 再生",
+      "en": "Custom Keyframes",
+      "desc": "自分で登録した2点以上のキーフレーム視点をなめらかに補間再生。",
+      "useCase": "自由演出",
+      "promptHint": "custom keyframed cinematic camera path"
+    },
+    {
+      "id": "dollyOut",
+      "category": "cinema",
+      "label": "ドリーアウト",
+      "en": "Dolly Out / Pull Back",
+      "desc": "近接状態からゆっくり後退し、周囲の環境や余韻を見せる映画の王道ラスト。",
+      "useCase": "映画エンディング・空間提示",
+      "promptHint": "slow cinematic dolly-out pull-back revealing the wider environment"
+    },
+    {
+      "id": "dollyZoom",
+      "category": "cinema",
+      "label": "ドリーズーム",
+      "en": "Vertigo / Dolly Zoom",
+      "desc": "カメラ後退とズーム（画角変化）を同時実行し、背景が迫る独特の緊張感を演出。",
+      "useCase": "映画クライマックス・衝撃",
+      "promptHint": "dramatic Hitchcockian dolly zoom vertigo effect compressing the background perspective"
+    },
+    {
+      "id": "arc180",
+      "category": "cinema",
+      "label": "180° アーク",
+      "en": "180° Cinematic Arc",
+      "desc": "被写体の正面から側面・背面方向へ半円を描いて回り込むドラマチックなカメラ。",
+      "useCase": "人物・主役カット",
+      "promptHint": "sweeping 180-degree cinematic arc shot wrapping around the hero subject"
+    },
+    {
+      "id": "flyThrough",
+      "category": "cinema",
+      "label": "フライスルー通過",
+      "en": "Dynamic Fly-Through",
+      "desc": "被写体のすぐ脇を低空で勢いよく通り抜けるスピード感あふれる通過ショット。",
+      "useCase": "予告編・アクション・建築PV",
+      "promptHint": "dynamic high-speed cinematic fly-through gliding past the subject"
+    },
+    {
+      "id": "handheld",
+      "category": "cinema",
+      "label": "手持ちシネマ",
+      "en": "Handheld Push-In",
+      "desc": "カメラマンの呼吸のような微細な揺れを伴いながら近づくリアルな実写感。",
+      "useCase": "ドキュメンタリー・実写映画",
+      "promptHint": "organic handheld cinema camera push-in with subtle natural micro-shake"
+    },
+    {
+      "id": "dutchPush",
+      "category": "cinema",
+      "label": "ダッチアングル前進",
+      "en": "Dutch Tilt Push",
+      "desc": "水平をわずかに傾けた（ロール角付き）攻めた構図で前進する緊張感ショット。",
+      "useCase": "サスペンス・スポーツCM",
+      "promptHint": "stylized Dutch-angle tilted camera pushing forward with kinetic tension"
+    },
+    {
+      "id": "heroReveal",
+      "category": "product",
+      "label": "ヒーローリビール",
+      "en": "Hero Low-to-High Reveal",
+      "desc": "極低角度のシルエットから回り込みつつ上昇し、主役プロダクトを堂々と見せるCM王道。",
+      "useCase": "新製品発表・フラッグシップCM",
+      "promptHint": "luxury commercial hero reveal rising from an ultra-low angle into a bold front showcase"
+    },
+    {
+      "id": "turntable",
+      "category": "product",
+      "label": "ターンテーブル 180°",
+      "en": "Product Turntable",
+      "desc": "正面を中心に左右へ美しく半周回転し、製品のプロポーションを的確に伝える。",
+      "useCase": "ガジェット・コスメ・EC動画",
+      "promptHint": "clean studio product turntable smoothly rotating 180 degrees at eye level"
+    },
+    {
+      "id": "topDown",
+      "category": "product",
+      "label": "トップダウン俯瞰",
+      "en": "Top-Down Flat Lay",
+      "desc": "真上からの俯瞰アングルでゆっくり回転＋微ズームする洗練された構成。",
+      "useCase": "料理・ガジェット・パッケージCM",
+      "promptHint": "overhead top-down flat-lay camera slowly rotating with a subtle push-in"
+    },
+    {
+      "id": "whipPan",
+      "category": "product",
+      "label": "ウィップパン",
+      "en": "CM Whip Pan",
+      "desc": "横方向へ急加速パンしてから被写体へビタッと止まる、テンポの良いCMカット。",
+      "useCase": "SNS広告・リズム切替",
+      "promptHint": "energetic commercial whip-pan sweeping rapidly into a crisp hero lock-on"
+    },
+    {
+      "id": "spiralAscend",
+      "category": "product",
+      "label": "スパイラル上昇",
+      "en": "Helical Ascent",
+      "desc": "螺旋を描きながら上昇・ズームアウトし、高級感と壮大さを同時に演出。",
+      "useCase": "ブランドムービー・建築PV",
+      "promptHint": "graceful helical spiral camera ascending and widening around the subject"
+    },
+    {
+      "id": "macroGlide",
+      "category": "product",
+      "label": "マクロ極接写",
+      "en": "Macro Detail Glide",
+      "desc": "被写体表面スレスレを極低速でなめるようにスライドし、質感やエッジを際立たせる。",
+      "useCase": "時計・車・素材ディテールCM",
+      "promptHint": "ultra-close macro slider glide skimming slowly across fine surface details and edges"
+    }
+  ]
+}
