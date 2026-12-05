@@ -6,43 +6,48 @@
   <title>Universal 3D × MiniMax H3 Studio</title>
   <style>
     /* =========================================================================
-       Google Material Design 3 (Material You) Design System Tokens
+       Monochrome (White / Gray / Black) + Orange Accent Design System
+       (25% sharper corners, -10% item typography scale)
        ========================================================================= */
     :root,
     html[data-theme="dark"] {
-      --md-surface: #111318;
-      --md-surface-container-lowest: #0c0e12;
-      --md-surface-container-low: #171a21;
-      --md-surface-container: #1d2028;
-      --md-surface-container-high: #262a34;
-      --md-surface-container-highest: #313643;
-      --md-on-surface: #e3e6ee;
-      --md-on-surface-variant: #9aa3b2;
-      --md-outline: #525a6a;
-      --md-outline-variant: rgba(255, 255, 255, 0.09);
+      --md-surface: #0d0d0d;
+      --md-surface-container-lowest: #080808;
+      --md-surface-container-low: #141414;
+      --md-surface-container: #1b1b1b;
+      --md-surface-container-high: #252525;
+      --md-surface-container-highest: #323232;
+      --md-on-surface: #f2f2f2;
+      --md-on-surface-variant: #9e9e9e;
+      --md-outline: #525252;
+      --md-outline-variant: rgba(255, 255, 255, 0.10);
 
-      --md-primary: #a8c7fa;
-      --md-on-primary: #062e6f;
-      --md-primary-container: #1b3a6b;
-      --md-on-primary-container: #d3e3fd;
+      --md-primary: #ff731d;
+      --md-on-primary: #0b0b0b;
+      --md-primary-container: rgba(255, 115, 29, 0.16);
+      --md-on-primary-container: #ff944d;
 
-      --md-secondary-container: #283142;
-      --md-on-secondary-container: #d3e3fd;
+      --md-secondary-container: #262626;
+      --md-on-secondary-container: #f5f5f5;
+      --md-accent-soft: rgba(255, 115, 29, 0.14);
+      --md-accent-text: #ff8c42;
 
-      --md-success: #81c995;
-      --md-warning: #fdd663;
-      --md-error: #f2b8b5;
-      --md-error-container: rgba(242, 184, 181, 0.14);
+      --md-success: #ff731d;
+      --md-warning: #8a8a8a;
+      --md-error: #ff8559;
+      --md-error-container: rgba(255, 115, 29, 0.14);
 
-      --md-scrim: rgba(15, 18, 24, 0.76);
-      --md-scrim-border: rgba(255, 255, 255, 0.12);
-      --md-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 3px 1px rgba(0, 0, 0, 0.18);
-      --md-elevation-2: 0 4px 16px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.25);
+      --md-scrim: rgba(12, 12, 12, 0.80);
+      --md-scrim-border: rgba(255, 255, 255, 0.13);
+      --md-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.40), 0 1px 3px 1px rgba(0, 0, 0, 0.22);
+      --md-elevation-2: 0 4px 16px rgba(0, 0, 0, 0.48), 0 1px 3px rgba(0, 0, 0, 0.28);
 
-      --md-radius-sm: 8px;
-      --md-radius-md: 12px;
-      --md-radius-lg: 16px;
-      --md-radius-xl: 22px;
+      --md-radius-sm: 6px;
+      --md-radius-md: 9px;
+      --md-radius-lg: 12px;
+      --md-radius-xl: 16px;
+      --md-radius-pill: 9px;
+      --md-radius-dock: 12px;
       --md-radius-full: 9999px;
 
       --md-ease: cubic-bezier(0.2, 0, 0, 1);
@@ -50,34 +55,36 @@
     }
 
     html[data-theme="light"] {
-      --md-surface: #f4f6fa;
+      --md-surface: #f2f2f2;
       --md-surface-container-lowest: #ffffff;
-      --md-surface-container-low: #f8f9fc;
+      --md-surface-container-low: #f8f8f8;
       --md-surface-container: #ffffff;
-      --md-surface-container-high: #eef2f8;
-      --md-surface-container-highest: #e2e8f2;
-      --md-on-surface: #1f1f1f;
-      --md-on-surface-variant: #5f6368;
-      --md-outline: #747775;
-      --md-outline-variant: #e0e4ec;
+      --md-surface-container-high: #ebebeb;
+      --md-surface-container-highest: #dfdfdf;
+      --md-on-surface: #121212;
+      --md-on-surface-variant: #666666;
+      --md-outline: #737373;
+      --md-outline-variant: #e0e0e0;
 
-      --md-primary: #1a73e8;
+      --md-primary: #e8590c;
       --md-on-primary: #ffffff;
-      --md-primary-container: #d3e3fd;
-      --md-on-primary-container: #041e49;
+      --md-primary-container: #fff0e6;
+      --md-on-primary-container: #b84205;
 
-      --md-secondary-container: #e8f0fe;
-      --md-on-secondary-container: #174ea6;
+      --md-secondary-container: #eaeaea;
+      --md-on-secondary-container: #141414;
+      --md-accent-soft: #fff2e8;
+      --md-accent-text: #d9480f;
 
-      --md-success: #188038;
-      --md-warning: #e37400;
-      --md-error: #c5221f;
-      --md-error-container: #fce8e6;
+      --md-success: #e8590c;
+      --md-warning: #8c8c8c;
+      --md-error: #c2410c;
+      --md-error-container: #fff0e6;
 
-      --md-scrim: rgba(20, 24, 31, 0.78);
+      --md-scrim: rgba(16, 16, 16, 0.82);
       --md-scrim-border: rgba(255, 255, 255, 0.16);
-      --md-elevation-1: 0 1px 2px rgba(60, 64, 67, 0.12), 0 1px 3px 1px rgba(60, 64, 67, 0.08);
-      --md-elevation-2: 0 6px 20px rgba(60, 64, 67, 0.16), 0 2px 6px rgba(60, 64, 67, 0.1);
+      --md-elevation-1: 0 1px 2px rgba(0, 0, 0, 0.08), 0 1px 3px 1px rgba(0, 0, 0, 0.05);
+      --md-elevation-2: 0 6px 20px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.08);
       color-scheme: light;
     }
 
@@ -85,7 +92,7 @@
     html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; }
     body {
       font-family: 'Google Sans', 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      font-size: 13px;
+      font-size: 11.7px;
       line-height: 1.5;
       background: var(--md-surface);
       color: var(--md-on-surface);
@@ -99,13 +106,13 @@
     button, input, select, textarea { font-family: inherit; color: inherit; }
     .hidden { display: none !important; }
     .mono { font-family: 'Google Sans Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
-    .icon { width: 16px; height: 16px; flex-shrink: 0; display: inline-block; }
-    .icon-sm { width: 14px; height: 14px; flex-shrink: 0; display: inline-block; }
+    .icon { width: 15px; height: 15px; flex-shrink: 0; display: inline-block; }
+    .icon-sm { width: 13px; height: 13px; flex-shrink: 0; display: inline-block; }
 
     /* Top App Bar */
     .m3-topbar {
       flex-shrink: 0;
-      height: 58px;
+      height: 54px;
       padding: 0 18px;
       display: flex;
       align-items: center;
@@ -116,49 +123,50 @@
     }
     .m3-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .m3-logo {
-      width: 30px; height: 30px; border-radius: 10px;
+      width: 28px; height: 28px; border-radius: 7.5px;
       background: var(--md-primary-container);
-      color: var(--md-on-primary-container);
+      color: var(--md-primary);
       display: inline-flex; align-items: center; justify-content: center;
       flex-shrink: 0;
     }
     .m3-title {
-      margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em;
+      margin: 0; font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .m3-tag {
-      font-size: 12px; font-weight: 500;
-      padding: 2px 9px; border-radius: var(--md-radius-full);
+      font-size: 10.8px; font-weight: 500;
+      padding: 2px 8px; border-radius: var(--md-radius-sm);
       background: var(--md-surface-container-high);
       color: var(--md-on-surface-variant);
       white-space: nowrap;
     }
     .m3-topbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
-    /* Material 3 Buttons */
+    /* Buttons */
     .m3-btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      height: 36px; padding: 0 16px;
-      border-radius: var(--md-radius-full);
-      font-size: 12.5px; font-weight: 600; letter-spacing: 0.01em;
+      height: 34px; padding: 0 14px;
+      border-radius: var(--md-radius-pill);
+      font-size: 11.25px; font-weight: 600; letter-spacing: 0.01em;
       border: 1px solid transparent;
       cursor: pointer; user-select: none; white-space: nowrap;
       transition: background-color 160ms var(--md-ease), border-color 160ms var(--md-ease), box-shadow 160ms var(--md-ease), transform 120ms var(--md-ease);
     }
     .m3-btn:active { transform: scale(0.98); }
-    .m3-btn-sm { height: 32px; padding: 0 12px; font-size: 12px; }
-    .m3-btn-lg { height: 44px; padding: 0 20px; font-size: 13px; width: 100%; }
+    .m3-btn-sm { height: 30px; padding: 0 11px; font-size: 10.8px; }
+    .m3-btn-lg { height: 42px; padding: 0 18px; font-size: 11.7px; width: 100%; }
 
     .m3-btn-filled {
       background: var(--md-primary); color: var(--md-on-primary);
       box-shadow: var(--md-elevation-1);
     }
-    .m3-btn-filled:hover { filter: brightness(1.06); box-shadow: var(--md-elevation-2); }
+    .m3-btn-filled:hover { filter: brightness(1.07); box-shadow: var(--md-elevation-2); }
 
     .m3-btn-tonal {
       background: var(--md-secondary-container); color: var(--md-on-secondary-container);
+      border-color: var(--md-outline-variant);
     }
-    .m3-btn-tonal:hover { filter: brightness(1.08); }
+    .m3-btn-tonal:hover { background: var(--md-surface-container-highest); }
 
     .m3-btn-outlined {
       background: transparent; color: var(--md-on-surface);
@@ -173,7 +181,7 @@
     .m3-btn-danger:hover { background: var(--md-error-container); border-color: var(--md-error); }
 
     .m3-icon-btn {
-      width: 36px; height: 36px; padding: 0; border-radius: var(--md-radius-full);
+      width: 34px; height: 34px; padding: 0; border-radius: var(--md-radius-pill);
       border: 1px solid var(--md-outline-variant);
       background: var(--md-surface-container);
       color: var(--md-on-surface-variant);
@@ -185,27 +193,27 @@
 
     .m3-status-chip {
       display: inline-flex; align-items: center; gap: 7px;
-      height: 34px; padding: 0 12px;
-      border-radius: var(--md-radius-full);
+      height: 32px; padding: 0 11px;
+      border-radius: var(--md-radius-pill);
       background: var(--md-surface-container);
       border: 1px solid var(--md-outline-variant);
       color: var(--md-on-surface-variant);
-      font-size: 12px; font-weight: 500;
+      font-size: 10.8px; font-weight: 500;
       cursor: pointer;
       transition: background-color 160ms var(--md-ease);
     }
     .m3-status-chip:hover { background: var(--md-surface-container-high); }
-    .m3-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .m3-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
     .m3-dot-warn { background: var(--md-warning); }
-    .m3-dot-ok { background: var(--md-success); }
+    .m3-dot-ok { background: var(--md-primary); }
 
     /* Main Workspace Shell */
     .m3-workspace {
       flex: 1 1 0%;
       min-height: 0;
       display: flex;
-      gap: 14px;
-      padding: 14px;
+      gap: 12px;
+      padding: 12px;
       overflow: hidden;
     }
 
@@ -216,7 +224,7 @@
       min-width: 0;
       min-height: 0;
       border-radius: var(--md-radius-xl);
-      background: #0c1018;
+      background: #0a0a0a;
       border: 1px solid var(--md-outline-variant);
       overflow: hidden;
       box-shadow: var(--md-elevation-1);
@@ -231,36 +239,36 @@
     /* Floating Stage Overlays */
     .stage-top {
       position: absolute; top: 14px; left: 14px; right: 14px; z-index: 10;
-      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
       pointer-events: none;
     }
     .stage-pill {
       display: inline-flex; align-items: center; gap: 6px;
-      padding: 6px 12px; border-radius: var(--md-radius-full);
+      padding: 5px 11px; border-radius: var(--md-radius-pill);
       background: var(--md-scrim);
       border: 1px solid var(--md-scrim-border);
       backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-      color: #f1f5f9; font-size: 12px; font-weight: 500;
+      color: #f2f2f2; font-size: 10.8px; font-weight: 500;
     }
-    .stage-pill-accent { color: #a8c7fa; }
+    .stage-pill-accent { color: #ff8c42; }
     .stage-pill-rec {
-      background: rgba(217, 48, 37, 0.92);
-      border-color: rgba(255, 255, 255, 0.25);
+      background: #e8590c;
+      border-color: rgba(255, 255, 255, 0.28);
       color: #ffffff; font-weight: 600;
     }
 
     .stage-drop-overlay {
       position: absolute; inset: 12px; z-index: 25;
       border-radius: var(--md-radius-lg);
-      background: rgba(15, 23, 42, 0.82);
+      background: rgba(10, 10, 10, 0.84);
       backdrop-filter: blur(8px);
       border: 2px dashed var(--md-primary);
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-      color: #ffffff; font-size: 14px; font-weight: 600;
+      color: #ffffff; font-size: 12.6px; font-weight: 600;
       pointer-events: none;
     }
 
-    /* Bottom Floating Material 3 Dock */
+    /* Bottom Floating Dock */
     .stage-bottom {
       position: absolute; bottom: 14px; left: 14px; right: 14px; z-index: 10;
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
@@ -268,58 +276,58 @@
     }
     .m3-dock {
       pointer-events: auto;
-      display: inline-flex; align-items: center; gap: 8px;
-      padding: 6px 8px;
-      border-radius: var(--md-radius-full);
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 5px 7px;
+      border-radius: var(--md-radius-dock);
       background: var(--md-scrim);
       border: 1px solid var(--md-scrim-border);
       backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
       box-shadow: var(--md-elevation-2);
-      color: #f1f5f9;
+      color: #f2f2f2;
     }
     .m3-dock-play {
-      width: 34px; height: 34px; border-radius: 50%; border: none;
+      width: 32px; height: 32px; border-radius: var(--md-radius-pill); border: none;
       background: rgba(255, 255, 255, 0.14); color: #ffffff;
       display: inline-flex; align-items: center; justify-content: center;
       cursor: pointer; transition: background-color 150ms var(--md-ease);
     }
     .m3-dock-play:hover { background: rgba(255, 255, 255, 0.24); }
     .m3-slider {
-      width: 140px; height: 4px; accent-color: #a8c7fa; cursor: pointer;
+      width: 140px; height: 4px; accent-color: #ff731d; cursor: pointer;
     }
-    .m3-time { font-size: 12px; color: #cbd5e1; padding-right: 6px; min-width: 38px; text-align: right; }
+    .m3-time { font-size: 10.8px; color: #cccccc; padding-right: 6px; min-width: 36px; text-align: right; }
 
     .m3-dock-btn {
-      height: 34px; padding: 0 13px; border-radius: var(--md-radius-full);
+      height: 32px; padding: 0 12px; border-radius: var(--md-radius-pill);
       border: 1px solid rgba(255, 255, 255, 0.14);
       background: rgba(255, 255, 255, 0.08);
-      color: #f1f5f9; font-size: 12px; font-weight: 600;
-      display: inline-flex; align-items: center; gap: 6px;
+      color: #f2f2f2; font-size: 10.8px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 5px;
       cursor: pointer; transition: background-color 150ms var(--md-ease);
     }
     .m3-dock-btn:hover { background: rgba(255, 255, 255, 0.18); }
     .m3-dock-btn-primary {
-      background: #a8c7fa; color: #062e6f; border-color: transparent;
+      background: #ff731d; color: #0b0b0b; border-color: transparent;
     }
-    .m3-dock-btn-primary:hover { background: #c2d9ff; }
+    .m3-dock-btn-primary:hover { background: #ff8c42; }
 
-    /* Material 3 Snackbar */
+    /* Snackbar */
     .m3-snackbar {
-      position: absolute; bottom: 72px; left: 50%; transform: translateX(-50%) translateY(8px);
+      position: absolute; bottom: 70px; left: 50%; transform: translateX(-50%) translateY(8px);
       z-index: 30; opacity: 0; pointer-events: none;
-      padding: 10px 18px; border-radius: var(--md-radius-md);
-      background: #282c34; color: #f8fafc;
-      font-size: 12.5px; font-weight: 500;
+      padding: 9px 16px; border-radius: var(--md-radius-md);
+      background: #1c1c1c; color: #f5f5f5;
+      font-size: 11.25px; font-weight: 500;
       box-shadow: var(--md-elevation-2);
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       transition: opacity 200ms var(--md-ease), transform 200ms var(--md-ease);
       white-space: nowrap;
     }
     .m3-snackbar.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-    /* Right: Material 3 Inspector Panel */
+    /* Right: Inspector Panel */
     .m3-inspector {
-      width: 416px;
+      width: 408px;
       flex-shrink: 0;
       min-height: 0;
       display: flex;
@@ -335,31 +343,32 @@
     .m3-tabs {
       flex-shrink: 0;
       display: grid; grid-template-columns: repeat(3, 1fr);
-      padding: 8px 10px;
+      padding: 7px 9px;
       gap: 6px;
       background: var(--md-surface-container-low);
       border-bottom: 1px solid var(--md-outline-variant);
     }
     .m3-tab {
-      height: 38px; padding: 0 8px;
-      border: none; border-radius: var(--md-radius-full);
+      height: 35px; padding: 0 8px;
+      border: 1px solid transparent; border-radius: var(--md-radius-pill);
       background: transparent;
       color: var(--md-on-surface-variant);
-      font-size: 12.5px; font-weight: 600;
+      font-size: 11.25px; font-weight: 600;
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       cursor: pointer; white-space: nowrap;
-      transition: background-color 180ms var(--md-ease), color 180ms var(--md-ease);
+      transition: background-color 180ms var(--md-ease), color 180ms var(--md-ease), border-color 180ms var(--md-ease);
     }
     .m3-tab:hover { background: var(--md-surface-container-high); color: var(--md-on-surface); }
     .m3-tab.is-active {
-      background: var(--md-secondary-container);
-      color: var(--md-on-secondary-container);
+      background: var(--md-accent-soft);
+      color: var(--md-accent-text);
+      border-color: color-mix(in srgb, var(--md-primary) 40%, transparent);
     }
     .m3-badge {
-      min-width: 19px; height: 19px; padding: 0 6px;
-      border-radius: var(--md-radius-full);
+      min-width: 17px; height: 17px; padding: 0 5px;
+      border-radius: var(--md-radius-sm);
       background: var(--md-primary); color: var(--md-on-primary);
-      font-size: 11px; font-weight: 700;
+      font-size: 10px; font-weight: 700;
       display: inline-flex; align-items: center; justify-content: center;
     }
 
@@ -367,35 +376,35 @@
     .m3-body {
       flex: 1 1 0%;
       overflow-y: auto;
-      padding: 18px 16px;
+      padding: 16px 15px;
     }
     .m3-body::-webkit-scrollbar { width: 6px; }
-    .m3-body::-webkit-scrollbar-thumb { background: var(--md-outline-variant); border-radius: 999px; }
+    .m3-body::-webkit-scrollbar-thumb { background: var(--md-outline-variant); border-radius: var(--md-radius-sm); }
 
-    .m3-pane { display: flex; flex-direction: column; gap: 18px; }
-    .m3-section { display: flex; flex-direction: column; gap: 10px; }
+    .m3-pane { display: flex; flex-direction: column; gap: 16px; }
+    .m3-section { display: flex; flex-direction: column; gap: 9px; }
     .m3-section-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .m3-label {
-      font-size: 12px; font-weight: 600; letter-spacing: 0.02em;
+      font-size: 10.8px; font-weight: 600; letter-spacing: 0.02em;
       color: var(--md-on-surface-variant);
     }
-    .m3-helper { font-size: 12px; color: var(--md-on-surface-variant); margin: 0; line-height: 1.55; }
+    .m3-helper { font-size: 10.8px; color: var(--md-on-surface-variant); margin: 0; line-height: 1.55; }
     .m3-divider { height: 1px; background: var(--md-outline-variant); margin: 0; border: 0; }
 
     /* Tonal Surface Card */
     .m3-card {
-      padding: 14px;
+      padding: 13px;
       border-radius: var(--md-radius-lg);
       background: var(--md-surface-container-low);
       border: 1px solid var(--md-outline-variant);
-      display: flex; flex-direction: column; gap: 10px;
+      display: flex; flex-direction: column; gap: 9px;
     }
 
     /* Filter Chips & Option Grid */
-    .m3-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-    .m3-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-    .m3-grid-4 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-    .m3-grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+    .m3-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
+    .m3-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+    .m3-grid-4 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
+    .m3-grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
 
     /* Live Aspect Ratio Viewfinder Overlay */
     .stage-frame-wrap {
@@ -404,44 +413,44 @@
       pointer-events: none; overflow: hidden;
     }
     .stage-frame-box {
-      border: 1.5px solid rgba(168, 199, 250, 0.55);
-      border-radius: 6px;
-      box-shadow: 0 0 0 9999px rgba(8, 10, 15, 0.42);
+      border: 1.5px solid rgba(255, 115, 29, 0.72);
+      border-radius: 4.5px;
+      box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
       transition: width 220ms var(--md-ease), height 220ms var(--md-ease);
     }
 
     .m3-chip {
-      height: 36px; padding: 0 12px;
+      height: 33px; padding: 0 11px;
       border-radius: var(--md-radius-md);
       border: 1px solid var(--md-outline-variant);
       background: var(--md-surface-container-low);
       color: var(--md-on-surface-variant);
-      font-size: 12px; font-weight: 500;
-      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      font-size: 10.8px; font-weight: 500;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       transition: background-color 160ms var(--md-ease), color 160ms var(--md-ease), border-color 160ms var(--md-ease);
     }
     .m3-chip-left { justify-content: flex-start; }
     .m3-chip:hover { background: var(--md-surface-container-high); color: var(--md-on-surface); }
     .m3-chip.is-active {
-      background: var(--md-secondary-container);
-      color: var(--md-on-secondary-container);
+      background: var(--md-accent-soft);
+      color: var(--md-on-surface);
       border-color: var(--md-primary);
       font-weight: 600;
     }
 
-    .light-swatch { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.25); }
+    .light-swatch { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.28); }
 
     /* Form Controls */
-    .m3-field-group { display: flex; flex-direction: column; gap: 5px; }
+    .m3-field-group { display: flex; flex-direction: column; gap: 4px; }
     .m3-input, .m3-select, .m3-textarea {
       width: 100%;
-      padding: 9px 12px;
+      padding: 8px 11px;
       border-radius: var(--md-radius-md);
       border: 1px solid var(--md-outline-variant);
       background: var(--md-surface-container);
       color: var(--md-on-surface);
-      font-size: 12.5px;
+      font-size: 11.25px;
       outline: none;
       transition: border-color 150ms var(--md-ease), box-shadow 150ms var(--md-ease);
     }
@@ -452,18 +461,18 @@
     .m3-textarea { resize: vertical; line-height: 1.55; }
     .m3-link-btn {
       background: none; border: none; padding: 0;
-      color: var(--md-primary); font-size: 12px; font-weight: 600;
+      color: var(--md-primary); font-size: 10.8px; font-weight: 600;
       cursor: pointer;
     }
     .m3-link-btn:hover { text-decoration: underline; }
 
     /* Media Lists & Empty States */
     .m3-empty {
-      padding: 14px 12px;
+      padding: 13px 11px;
       border-radius: var(--md-radius-md);
       border: 1px dashed var(--md-outline-variant);
       color: var(--md-on-surface-variant);
-      font-size: 12px; text-align: center;
+      font-size: 10.8px; text-align: center;
     }
     .m3-thumb-card {
       border-radius: var(--md-radius-md);
@@ -471,22 +480,22 @@
       background: var(--md-surface-container);
       overflow: hidden;
     }
-    .m3-thumb-card img { width: 100%; height: 60px; object-fit: cover; display: block; }
+    .m3-thumb-card img { width: 100%; height: 58px; object-fit: cover; display: block; }
     .m3-thumb-meta {
       padding: 4px 6px;
       display: flex; align-items: center; justify-content: space-between;
-      font-size: 11px; color: var(--md-on-surface-variant);
+      font-size: 10px; color: var(--md-on-surface-variant);
     }
     .m3-list-row {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 8px 10px;
+      padding: 7px 10px;
       border-radius: var(--md-radius-md);
       background: var(--md-surface-container);
       border: 1px solid var(--md-outline-variant);
-      font-size: 12px;
+      font-size: 10.8px;
     }
     .m3-del-btn {
-      width: 22px; height: 22px; border-radius: 50%; border: none;
+      width: 20px; height: 20px; border-radius: var(--md-radius-sm); border: none;
       background: transparent; color: var(--md-error);
       display: inline-flex; align-items: center; justify-content: center;
       cursor: pointer; font-weight: 700;
@@ -495,11 +504,11 @@
 
     /* Linear Progress Bar */
     .m3-progress-track {
-      width: 100%; height: 5px; border-radius: var(--md-radius-full);
+      width: 100%; height: 5px; border-radius: var(--md-radius-sm);
       background: var(--md-surface-container-highest); overflow: hidden;
     }
     .m3-progress-fill {
-      height: 100%; border-radius: var(--md-radius-full);
+      height: 100%; border-radius: var(--md-radius-sm);
       background: var(--md-primary);
       transition: width 280ms var(--md-ease);
     }
@@ -685,16 +694,16 @@
             <span class="m3-label">ライティング環境</span>
             <div class="m3-grid-4" id="light-presets">
               <button data-light="nightNeon" type="button" class="light-btn m3-chip m3-chip-left is-active">
-                <span class="light-swatch" style="background:linear-gradient(135deg,#0f172a,#38bdf8)"></span>夜景ネオン
+                <span class="light-swatch" style="background:linear-gradient(135deg,#111111,#ff731d)"></span>夜景ネオン
               </button>
               <button data-light="studio" type="button" class="light-btn m3-chip m3-chip-left">
-                <span class="light-swatch" style="background:linear-gradient(135deg,#475569,#f8fafc)"></span>スタジオ
+                <span class="light-swatch" style="background:linear-gradient(135deg,#404040,#f5f5f5)"></span>スタジオ
               </button>
               <button data-light="sunset" type="button" class="light-btn m3-chip m3-chip-left">
-                <span class="light-swatch" style="background:linear-gradient(135deg,#7c2d12,#fb923c)"></span>夕暮れ
+                <span class="light-swatch" style="background:linear-gradient(135deg,#262626,#fb923c)"></span>夕暮れ
               </button>
               <button data-light="daylight" type="button" class="light-btn m3-chip m3-chip-left">
-                <span class="light-swatch" style="background:linear-gradient(135deg,#60a5fa,#fef3c7)"></span>デイライト
+                <span class="light-swatch" style="background:linear-gradient(135deg,#a3a3a3,#ffffff)"></span>デイライト
               </button>
             </div>
           </div>
@@ -1279,8 +1288,8 @@
       const vEl = document.getElementById('list-vids');
       vEl.innerHTML = refVids.length ? refVids.map((x,i) => `
         <div class="m3-thumb-card" style="padding:8px; display:flex; flex-direction:column; gap:6px;">
-          <video src="${x.url}" controls muted playsinline style="width:100%; border-radius:8px; max-height:132px; background:#000;"></video>
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:12px;">
+          <video src="${x.url}" controls muted playsinline style="width:100%; border-radius:6px; max-height:132px; background:#000;"></video>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10.8px;">
             <span class="mono" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">&lt;Video ${i+1}&gt; ${x.name}</span>
             <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
               <a href="${x.url}" download="${x.name}" class="m3-link-btn">保存</a>
@@ -1590,8 +1599,8 @@
           if (st.state === 'done') {
             const mediaSrc = withToken(st.video_url);
             oBox.classList.remove('hidden');
-            oBox.innerHTML = `<div style="font-size:12px; font-weight:700; color:var(--md-success);">生成完了（${curAspect} · ${curRes} · ${curFps}fps + ステレオ音声）</div>
-              <video src="${mediaSrc}" controls autoplay loop style="width:100%; border-radius:8px; background:#000;"></video>
+            oBox.innerHTML = `<div style="font-size:10.8px; font-weight:700; color:var(--md-primary);">生成完了（${curAspect} · ${curRes} · ${curFps}fps + ステレオ音声）</div>
+              <video src="${mediaSrc}" controls autoplay loop style="width:100%; border-radius:6px; background:#000;"></video>
               <a href="${mediaSrc}" download class="m3-btn m3-btn-filled m3-btn-sm" style="text-decoration:none; width:100%;">MP4 をダウンロード</a>`;
             break;
           }
