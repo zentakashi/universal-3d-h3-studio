@@ -1,0 +1,30 @@
+[
+  {
+    "id": "dslr_camera",
+    "label": "一眼レフ筐体",
+    "subtitle": "DSLR Body + Lens + Grip",
+    "description": "Camera Boy 用の一眼レフカメラ筐体・ペンタプリズム・3段ズーム鏡筒・前玉ガラス・シャッターダイヤル（水密GLB）",
+    "script": "units(\"m\")\nbody = box(0.146, 0.058, 0.088, z0=0.0) | bevel(vertical, 0.008, segs=3) | bevel(top_rim, 0.004, segs=2) | mat(\"camera_leather\", color=(0.08, 0.08, 0.09), roughness=0.72) | group(\"camera\")\ngrip = box(0.036, 0.052, 0.082, at=(0.058, -0.016, 0.041)) | bevel(vertical, 0.010, segs=3) | mat(\"grip_rubber\", color=(0.05, 0.05, 0.06), roughness=0.82) | group(\"camera\")\nprism = box(0.054, 0.044, 0.026, at=(0.0, 0.002, 0.100)) | bevel(top_rim, 0.006, segs=2) | mat(\"camera_magnesium\", color=(0.14, 0.14, 0.16), metallic=0.35, roughness=0.42) | group(\"camera\")\nbarrel_base = cyl(0.036, 0.036, segs=48, axis=y, at=(0.0, -0.045, 0.044)) | smooth(35) | mat(\"lens_barrel\", color=(0.10, 0.10, 0.11), roughness=0.45) | group(\"camera/lens\")\nfocus_ring = pipe(0.0375, 0.0345, 0.016, segs=48) | rot(90, 0, 0) | move(0.0, -0.048, 0.044) | smooth(35) | mat(\"focus_rubber\", color=(0.05, 0.05, 0.055), roughness=0.85) | group(\"camera/lens\")\nred_ring = pipe(0.0368, 0.0340, 0.004, segs=48) | rot(90, 0, 0) | move(0.0, -0.064, 0.044) | smooth(35) | mat(\"accent_orange\", color=(0.92, 0.28, 0.08), roughness=0.32) | group(\"camera/lens\")\nhood = pipe(0.039, 0.034, 0.020, segs=48) | rot(90, 0, 0) | move(0.0, -0.075, 0.044) | smooth(35) | mat(\"lens_hood\", color=(0.08, 0.08, 0.09), roughness=0.58) | group(\"camera/lens\")\nglass = sphere(0.032, segs=36) | scale(1.0, 0.22, 1.0) | move(0.0, -0.068, 0.044) | smooth(35) | mat(\"lens_glass\", color=(0.10, 0.22, 0.35), metallic=0.1, roughness=0.05) | group(\"camera/lens\")\nshutter_dial = cyl(0.011, 0.008, segs=24, at=(0.052, -0.008, 0.092)) | smooth(35) | mat(\"silver_metal\", color=(0.76, 0.78, 0.82), metallic=0.9, roughness=0.24) | group(\"camera/controls\")\nmode_dial = cyl(0.013, 0.009, segs=24, at=(-0.045, 0.0, 0.092)) | smooth(35) | mat(\"dial_black\", color=(0.15, 0.15, 0.17), metallic=0.6, roughness=0.35) | group(\"camera/controls\")\n"
+  },
+  {
+    "id": "smartwatch",
+    "label": "スマートウォッチ",
+    "subtitle": "Watch Case + Glow Screen",
+    "description": "Camera Boy 左手首用スマートウォッチ筐体・ベゼル・蛍光グリーン画面・リューズ・上下バンドラグ",
+    "script": "units(\"m\")\ncase_body = box(0.040, 0.046, 0.011, z0=0.0) | bevel(vertical, 0.007, segs=3) | bevel(top_rim, 0.002, segs=2) | mat(\"watch_case\", color=(0.16, 0.17, 0.19), metallic=0.75, roughness=0.32) | group(\"watch\")\nscreen = box(0.032, 0.038, 0.002, at=(0.0, 0.0, 0.011)) | bevel(vertical, 0.004, segs=2) | mat(\"watch_oled\", color=(0.12, 0.88, 0.42), roughness=0.12, emissive=(0.12, 0.92, 0.44)) | group(\"watch\")\ncrown = cyl(0.0032, 0.0045, segs=20, axis=x, at=(0.022, 0.006, 0.0055)) | smooth(35) | mat(\"watch_crown\", color=(0.95, 0.42, 0.12), metallic=0.8, roughness=0.25) | group(\"watch\")\nstrap_top = box(0.024, 0.028, 0.005, at=(0.0, 0.034, 0.004)) | bevel(top_rim, 0.001, segs=2) | mat(\"watch_band\", color=(0.09, 0.09, 0.10), roughness=0.78) | group(\"watch/band\")\nstrap_bot = box(0.024, 0.028, 0.005, at=(0.0, -0.034, 0.004)) | bevel(top_rim, 0.001, segs=2) | mat(\"watch_band\", color=(0.09, 0.09, 0.10), roughness=0.78) | group(\"watch/band\")\n"
+  },
+  {
+    "id": "product_pedestal",
+    "label": "展示台座",
+    "subtitle": "Studio Display Turntable",
+    "description": "キャラクターや製品を乗せて回すスタジオ展示台座・オレンジ発光リング・バックウォール（16:9 CM向け）",
+    "script": "units(\"m\")\nplinth_base = cyl(1.15, 0.18, segs=64, z0=0.0) | bevel(top_rim, 0.02, segs=3) | smooth(35) | mat(\"slate_base\", color=(0.11, 0.12, 0.14), roughness=0.45) | group(\"stage\")\naccent_ring = pipe(1.06, 1.01, 0.025, z0=0.18, segs=64) | smooth(35) | mat(\"neon_orange\", color=(1.0, 0.45, 0.11), roughness=0.2, emissive=(1.0, 0.42, 0.08)) | group(\"stage\")\ntop_disk = cyl(0.98, 0.05, segs=64, z0=0.18) | bevel(top_rim, 0.015, segs=2) | smooth(35) | mat(\"brushed_stage\", color=(0.20, 0.21, 0.24), metallic=0.45, roughness=0.36) | group(\"stage\")\npillar_l = box(0.28, 0.28, 1.40, at=(-1.45, 0.95, 0.70)) | bevel(vertical, 0.03, segs=2) | mat(\"arch_concrete\", color=(0.16, 0.17, 0.20), roughness=0.75) | group(\"stage/props\")\npillar_r = box(0.28, 0.28, 1.85, at=(1.45, 0.95, 0.925)) | bevel(vertical, 0.03, segs=2) | mat(\"arch_concrete\", color=(0.16, 0.17, 0.20), roughness=0.75) | group(\"stage/props\")\n"
+  },
+  {
+    "id": "arch_stage",
+    "label": "建築ステージ",
+    "subtitle": "Pavilion Camera Stage",
+    "description": "18種カメラワーク検証＆MiniMax H3 背景用のモダニズム建築パビリオン（開口カット・ステップ・キャノピー）",
+    "script": "units(\"m\")\ndeck = box(4.2, 3.6, 0.22, z0=0.0) | bevel(top_rim, 0.03, segs=2) | mat(\"deck_stone\", color=(0.15, 0.16, 0.19), roughness=0.68) | group(\"pavilion\")\nmain_wall = box(3.4, 0.36, 2.2, at=(0.0, 1.25, 1.32)) | cut(box(1.5, 0.6, 1.55, at=(-0.4, 1.25, 1.05))) | bevel(vertical, 0.03, segs=2) | mat(\"concrete\", color=(0.26, 0.27, 0.30), roughness=0.72) | group(\"pavilion\")\ncanopy = box(3.8, 2.4, 0.14, at=(0.0, 0.35, 2.48)) | bevel(all, 0.025, segs=2) | mat(\"dark_steel\", color=(0.10, 0.11, 0.13), metallic=0.6, roughness=0.38) | group(\"pavilion\")\ncol_fl = cyl(0.11, 2.2, segs=24, at=(-1.55, -0.55, 1.32)) | smooth(35) | mat(\"steel\", color=(0.68, 0.70, 0.74), metallic=0.85, roughness=0.28) | group(\"pavilion\")\ncol_fr = cyl(0.11, 2.2, segs=24, at=(1.55, -0.55, 1.32)) | smooth(35) | mat(\"steel\", color=(0.68, 0.70, 0.74), metallic=0.85, roughness=0.28) | group(\"pavilion\")\nsign_bar = box(0.95, 0.08, 0.18, at=(0.95, 1.02, 1.75)) | mat(\"accent_glow\", color=(1.0, 0.45, 0.12), emissive=(0.95, 0.40, 0.08), roughness=0.25) | group(\"pavilion\")\n"
+  }
+]

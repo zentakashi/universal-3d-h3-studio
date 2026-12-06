@@ -1,5 +1,19 @@
 {
   "mcpServers": {
+    "forma": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "forma-3d",
+        "mcp"
+      ]
+    },
+    "blender": {
+      "command": "uvx",
+      "args": [
+        "mcp-for-blender"
+      ]
+    },
     "blender-colab-l4": {
       "command": "python3",
       "args": [

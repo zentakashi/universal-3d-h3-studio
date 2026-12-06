@@ -13,6 +13,7 @@ Only standard library modules are required (Python 3.10+).
 import json
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -498,6 +499,120 @@ def tool_generate_3d_from_turnaround_on_colab(args: dict[str, Any]) -> dict[str,
         time.sleep(3.0)
 
 
+def _http_post_json(url: str, payload: dict[str, Any], timeout: float = 60.0) -> dict[str, Any]:
+    headers = _auth_headers()
+    headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers=headers,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {exc.code} posting JSON to {url}: {err_body}") from exc
+
+
+def tool_generate_hardsurface_via_forma(args: dict[str, Any]) -> dict[str, Any]:
+    script = str(args.get("script", "") or "").strip()
+    if not script:
+        raise ValueError("'script' (Forma-Pipe code) is required.")
+
+    name = str(args.get("name", "forma_part") or "forma_part")
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in name).strip("_") or "forma_part"
+    execution = str(args.get("execution", "local") or "local").lower()
+    strict = bool(args.get("strict", True))
+    out_dir = Path(str(args.get("output_dir") or STATE["output_dir"])).expanduser().resolve()
+    job_out_dir = out_dir / f"forma_{uuid.uuid4().hex[:8]}"
+    job_out_dir.mkdir(parents=True, exist_ok=True)
+
+    result: dict[str, Any] = {"execution": execution, "output_dir": str(job_out_dir)}
+    glb_local_path: Path | None = None
+
+    if execution == "colab":
+        url = _require_colab_url()
+        cfg = {
+            "script": script,
+            "name": safe_name,
+            "strict": strict,
+            "integrate_blender": bool(args.get("integrate_blender", False)),
+            "render_samples": int(args.get("render_samples", 64) or 64),
+        }
+        queued = _http_post_json(f"{url}/api/generate_forma", cfg, timeout=60.0)
+        job_id = queued["job_id"]
+        while True:
+            st = _http_json("GET", f"{url}/api/status/{urllib.parse.quote(job_id)}", timeout=20.0)
+            state = st.get("state")
+            if state == "done":
+                downloaded: dict[str, Any] = {}
+                files_map = st.get("files") or {}
+                for fname, rel_url in files_map.items():
+                    dl_url = rel_url if str(rel_url).startswith("http") else f"{url}{rel_url}"
+                    saved = _download_file(dl_url, job_out_dir, fname)
+                    downloaded[fname] = {"path": str(saved), "size_bytes": saved.stat().st_size}
+                    if fname.endswith(".glb") and glb_local_path is None:
+                        glb_local_path = saved
+                result["job_id"] = job_id
+                result["downloaded_files"] = downloaded
+                if st.get("forma_report") is not None:
+                    result["forma_report"] = st["forma_report"]
+                break
+            if state == "error":
+                tail = "\n".join(st.get("log_tail", [])[-15:])
+                raise RuntimeError(f"Colab Forma failed ({job_id}): {st.get('error')}\n{tail}".strip())
+            time.sleep(1.5)
+    else:
+        forma_runner = Path(__file__).resolve().parent.parent / "server" / "forma_runner.py"
+        if not forma_runner.is_file():
+            raise FileNotFoundError(f"forma_runner.py not found: {forma_runner}")
+        script_file = job_out_dir / f"{safe_name}.forma"
+        script_file.write_text(script, encoding="utf-8")
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(forma_runner),
+                "--script-file", str(script_file),
+                "--out-dir", str(job_out_dir),
+                "--name", safe_name,
+                "--strict", "1" if strict else "0",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"Local Forma failed (rc={proc.returncode}):\n{proc.stdout}\n{proc.stderr}".strip())
+        glb_local_path = job_out_dir / f"{safe_name}.glb"
+        preview_png = job_out_dir / "forma_preview.png"
+        blueprint_svg = job_out_dir / "forma_blueprint.svg"
+        result["glb_path"] = str(glb_local_path)
+        if preview_png.is_file():
+            result["preview_png"] = str(preview_png)
+        if blueprint_svg.is_file():
+            result["blueprint_svg"] = str(blueprint_svg)
+        for ln in proc.stdout.splitlines():
+            if ln.startswith("{") and "\"ok\"" in ln:
+                try:
+                    result["forma_report"] = json.loads(ln)
+                except Exception:
+                    pass
+
+    if bool(args.get("import_into_local_blender", False)) and glb_local_path and glb_local_path.is_file():
+        imp_code = f"""
+import bpy, json
+before = set(bpy.data.objects.keys())
+bpy.ops.import_scene.gltf(filepath={json.dumps(str(glb_local_path))})
+after = sorted(set(bpy.data.objects.keys()) - before)
+print("__FORMA_IMPORT__:" + json.dumps({{"imported": after}}))
+""".strip()
+        resp = _send_blender_command(STATE["blender_host"], int(STATE["blender_port"]), imp_code, timeout=60.0)
+        result["local_blender_import"] = resp
+
+    return result
+
+
 RENDER_PARAM_PROPERTIES: dict[str, Any] = {
     "mode": {"type": "string", "enum": ["still", "animation"], "default": "still"},
     "samples": {"type": "integer", "default": 128, "minimum": 1},
@@ -602,6 +717,24 @@ TOOLS = [
         },
     },
     {
+        "name": "generate_hardsurface_via_forma",
+        "description": "Evaluate Forma-Pipe declarative CAD/B-Rep code locally (17ms, Zero Colab CU) or on Colab L4 to produce a watertight .glb, 4-view preview PNG, and 3-view SVG blueprint, and optionally import directly into active local Blender (TCP 9876).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "script": {"type": "string", "description": "Forma-Pipe geometry script"},
+                "name": {"type": "string", "default": "forma_part", "description": "Output asset base name"},
+                "execution": {"type": "string", "enum": ["local", "colab"], "default": "local"},
+                "strict": {"type": "boolean", "default": True},
+                "integrate_blender": {"type": "boolean", "default": False, "description": "Colab only: also integrate into Blender 5.3 OptiX .blend"},
+                "render_samples": {"type": "integer", "default": 64},
+                "import_into_local_blender": {"type": "boolean", "default": False, "description": "Import the resulting .glb into active local Blender over TCP 9876"},
+                "output_dir": {"type": "string", "default": ""},
+            },
+            "required": ["script"],
+        },
+    },
+    {
         "name": "shutdown_colab_l4_runtime",
         "description": "Terminate the Google Colab L4 runtime immediately (calls google.colab.runtime.unassign()) to stop compute unit consumption.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -614,6 +747,7 @@ DISPATCH = {
     "pack_and_render_active_blender_scene": tool_pack_and_render_active_blender_scene,
     "render_blend_file_on_colab": tool_render_blend_file_on_colab,
     "generate_3d_from_turnaround_on_colab": tool_generate_3d_from_turnaround_on_colab,
+    "generate_hardsurface_via_forma": tool_generate_hardsurface_via_forma,
     "get_colab_job_status": tool_get_colab_job_status,
     "shutdown_colab_l4_runtime": tool_shutdown_colab_l4_runtime,
 }

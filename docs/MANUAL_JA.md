@@ -22,13 +22,23 @@ flowchart LR
     S4 --> S5["5. L4 ランタイムを終了 (課金停止)"]
 ```
 
-### 選べる 3 つの実践ワークフロー早見表
+### 選べる 4 つの実践ワークフロー早見表
 
 | ルート | 概要 | おすすめ用途 | Colab L4 起動フラグ（Cell 1） |
 |---|---|---|---|
-| **ルート A（Web UI 完結）** | 「`0. 3D生成`」で三面図送信 → ステージへ `.glb` 自動読込 → 18種カメラ録画 → 「`3. H3動画`」で音声付き動画化 | ブラウザ操作だけでキャラ/商品を動画化したい | `INSTALL_BLENDER=True`, `INSTALL_HUNYUAN3D=True`, `INSTALL_COMFYUI=True` |
-| **ルート B（ローカル AI × MCP 全自動）** | Antigravity / Cursor から `generate_3d_from_turnaround_on_colab` → Blender 5.3 で髪/目/リグ合成 → `pack_and_render_active_blender_scene` | 本番 CG 静止画・ターンテーブル・V4/V5 ハイブリッド制作 | `INSTALL_BLENDER=True`, `INSTALL_HUNYUAN3D=True`, `INSTALL_COMFYUI=False`（約3〜5分高速起動） |
-| **ルート C（Blender OptiX 単体）** | ローカル `.blend` を L4 OptiX に投げて爆速描画 | 手持ち Blender 5.3 シーンのレンダリング高速化 | `INSTALL_BLENDER=True`, `INSTALL_HUNYUAN3D=False`, `INSTALL_COMFYUI=False`（最速 約1〜2分） |
+| **ルート A（Web UI 完結）** | 「`0. 3D生成 (Hunyuan3D)`」で三面図送信 → `.glb` 自動読込 → 18種カメラ録画 → 「`3. H3動画`」で音声付き動画化 | ブラウザ操作だけでキャラを動画化したい | `INSTALL_BLENDER=True`, `INSTALL_HUNYUAN3D=True`, `INSTALL_FORMA=True`, `INSTALL_COMFYUI=True` |
+| **ルート F（Forma 爆速小物・舞台）** | 「`0. 3D生成 (Forma)`」またはローカル MCP で `Forma-Pipe` 評価 → 17ms・CU消費 0 で水密 `.glb` + SVG 図面出力 | 一眼レフ・ウォッチ・展示台座・建築背景の即時生成 | `npx -y forma-3d mcp`（ローカル完結可・GPU 不要） |
+| **ルート B（ローカル AI × ハイブリッド MCP）** | Antigravity / Cursor から `generate_3d_from_turnaround_on_colab`＋`generate_hardsurface_via_forma` → Blender 5.3 統合 → `pack_and_render_active_blender_scene` | 本番 CG 静止画・ターンテーブル・V4/V5 ハイブリッド制作 | `INSTALL_BLENDER=True`, `INSTALL_HUNYUAN3D=True`, `INSTALL_FORMA=True`, `INSTALL_COMFYUI=False` |
+| **ルート C（Blender OptiX 単体）** | ローカル `.blend` を L4 OptiX に投げて爆速描画 | 手持ち Blender 5.3 シーンのレンダリング高速化 | `INSTALL_BLENDER=True`, `INSTALL_HUNYUAN3D=False`, `INSTALL_FORMA=False`, `INSTALL_COMFYUI=False`（最速 約1〜2分） |
+
+### 4 エンジンの適材適所ガイド
+
+| エンジン | 得意領域 | 実行場所・特徴 |
+|---|---|---|
+| **`Forma 0.4.5` (Rust B-Rep)** | カメラ・ウォッチ・展示台座・建築（精密ハードサーフェス） | ローカル / Zero-GPU（17ms・`WT=ok NM=0` 水密保証・SVG 図面付き） |
+| **`Hunyuan3D-2mv` ＋ Paint** | キャラクター・ぬいぐるみ・有機造形（2D 三面図からの立体復元） | Colab L4 GPU（3視点幾何制約で頭身・顔・衣服のシワを再現） |
+| **`Blender 5.3.0` Cycles OptiX** | 髪（Hair Curves）・2K PBR・リグ・フォトリアル描画 | Colab L4 RT コア / ローカル（AgX スタジオ・128spp・MP4） |
+| **`ComfyUI` × MiniMax H3** | 18 種カメラワークからの音声付き実写/アニメ調 AI 動画化 | Colab L4 GPU（Ref2VA / FL2VA / T2VA） |
 
 ### 「ローカルモード」と「Colab L4 モード」の違い
 
@@ -43,8 +53,10 @@ flowchart LR
 
 実際の画面（新設 `0. 3D生成` タブを含むダーク/ライトテーマ・全 4 タブ・アスペクト比ガイド）です。
 
-### 0. 三面図からの 3D 自動生成タブ（ダークテーマ・`0. 3D生成`）
+### 0. 三面図・数式 B-Rep からの 3D 自動生成タブ（`0. 3D生成`）
 ![3D生成タブ Hunyuan3D-2mv](images/ui_check_00_3d_gen_dark.png)
+
+![3D生成タブ Forma B-Rep ハードサーフェス](images/ui_check_00b_forma_dark.png)
 
 ### 1. 初期画面（ダークテーマ・1. ステージタブ・16:9 ビューファインダー）
 ![初期画面 ダークテーマ 16:9](images/ui_check_01_stage_dark.png)
@@ -93,6 +105,16 @@ flowchart LR
    - `側面向き`：三面図の中央人物が左向きなら **`left`**、右向きなら **`right`**。
    - `Blender 5.3 OptiX 統合` にチェックを入れておくと、生成した `.glb` を高さ `1.26m` に正規化・AgX ライティングした **`scene_v5.blend`** と 6 視点統合画像 **`turnaround_sheet.png`** も同時に作成します。
 4. **`Hunyuan3D-2mv で 3D モデル生成`** をクリックすると、プログレスバー完了後に **左側の 3D ステージへ生成済み `.glb` が自動ロード** され、`.glb` / `.blend` のダウンロードと **`1. ステージでカメラ演出へ進む`** ボタンが表示されます。
+
+### 0B. 精密小物・舞台を Zero-GPU で即時生成する場合（`精密小物・舞台 (Forma)`）
+
+キャラクターが持つ一眼レフカメラ・スマートウォッチ・展示台座・建築背景などの **ハードサーフェス形状** は、`0. 3D生成` タブ上部の **`精密小物・舞台 (Forma)`** で GPU を一切使わず（約 17ms）水密 `.glb` と 3 面図 SVG を生成できます。
+
+![STEP 0B: Forma B-Rep パネル](images/ui_check_00b_forma_dark.png)
+
+1. プリセット（**`一眼レフ筐体` / `スマートウォッチ` / `展示台座` / `建築ステージ`**）からベースを選択（スクリプト欄を直接数値調整可能）。
+2. 必要に応じて **`Blender 5.3 OptiX で追加統合`** を ON にして **`Forma で水密 GLB 生成 (Zero-GPU)`** をクリック。
+3. 生成した `.glb` はそのままステージへ自動ロードされ、`.glb` / **SVG 図面** / `.blend` をダウンロードできます。
 
 ---
 
@@ -220,9 +242,12 @@ sequenceDiagram
    - `mcp/mcp_config.example.json` を参考に `mcp/blender_colab_mcp.py` を登録します（Python 標準ライブラリのみで動作し、`pip install` 不要）。
 4. **実際の MCP 呼び出しフロー（AI エージェントへの指示順）**
    1. 接続設定：`configure_colab_server(url="https://xxxx.trycloudflare.com", token="COLAB_STUDIO_TOKEN")`
-   2. 三面図から 3D＋Blender シーン生成：
+   2. 三面図から 3D キャラ本体＋Blender シーン生成：
       `generate_3d_from_turnaround_on_colab(turnaround_sheet="/path/to/reference_sheet.jpg", integrate_blender=True, render_samples=64)`
-   3. ローカル Blender で仕上げ（髪 Hair Curves・目・リグ追加や微調整）後、本描画＋自動停止：
+   3. （任意）精密な一眼レフ・スマートウォッチ・展示台座を **CU 消費ゼロの Forma** で生成しローカル Blender へ直接配置：
+      `generate_hardsurface_via_forma(script=..., name="dslr_camera", execution="local", import_into_local_blender=True)`
+      ※ さらに自由な試行錯誤を行いたい場合は、`mcp/mcp_config.example.json` に同梱の `"forma"`（`npx -y forma-3d mcp`）の `eval` / `inspect` / `tx` / `export` を併用します。
+   4. ローカル Blender で仕上げ（髪 Hair Curves・目・リグ追加や微調整）後、本描画＋自動停止：
       `pack_and_render_active_blender_scene(mode="still", samples=128, device="OPTIX", shutdown_after_render=True)`
 
 ---

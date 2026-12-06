@@ -36,8 +36,10 @@ COMFY_INPUT = COMFY_ROOT / "input"
 COMFY_OUTPUT = COMFY_ROOT / "output"
 STUDIO_HTML = Path(__file__).resolve().parent.parent / "frontend" / "studio.html"
 CAMERA_PRESETS_PATH = Path(__file__).resolve().parent.parent / "templates" / "camera_presets.json"
+FORMA_PRESETS_PATH = Path(__file__).resolve().parent.parent / "templates" / "forma_presets.json"
 BLENDER_SCRIPT = Path(__file__).resolve().parent / "blender_render_optix.py"
 HY3D_SCRIPT = Path(__file__).resolve().parent / "hunyuan3d_runner.py"
+FORMA_SCRIPT = Path(__file__).resolve().parent / "forma_runner.py"
 BLENDER_V5_SCRIPT = Path(__file__).resolve().parent / "blender_integrate_v5.py"
 STUDIO_API_TOKEN = os.environ.get("STUDIO_API_TOKEN", "").strip()
 GPU_LOCK = threading.Lock()
@@ -113,6 +115,25 @@ def find_hunyuan3d_dir() -> str | None:
         p = Path(cand)
         if (p / "hy3dgen").is_dir():
             return str(p)
+    return None
+
+
+def find_forma_cmd() -> list[str] | None:
+    env_bin = os.environ.get("FORMA_BIN", "").strip()
+    if env_bin and Path(env_bin).exists():
+        return [env_bin]
+    for cand in ("forma", "forma-3d"):
+        found = shutil.which(cand)
+        if found:
+            return [found]
+    for root in (Path("/tmp/npm-cache/_npx"), Path.home() / ".npm" / "_npx"):
+        if root.is_dir():
+            bins = sorted(root.glob("*/node_modules/.bin/forma-3d"))
+            if bins:
+                return [str(bins[-1])]
+    npx_bin = shutil.which("npx")
+    if npx_bin:
+        return [npx_bin, "-y", "forma-3d"]
     return None
 
 
@@ -594,6 +615,7 @@ def health():
         "blender_ready": bool(blender_bin),
         "blender_version": get_blender_version(blender_bin),
         "hunyuan3d_ready": bool(find_hunyuan3d_dir()),
+        "forma_ready": bool(find_forma_cmd()),
         "auth_required": bool(STUDIO_API_TOKEN),
     }
 
@@ -603,6 +625,13 @@ def camera_presets():
     if not CAMERA_PRESETS_PATH.is_file():
         return JSONResponse({"error": "camera_presets.json not found"}, status_code=404)
     return JSONResponse(json.loads(CAMERA_PRESETS_PATH.read_text(encoding="utf-8")))
+
+
+@app.get("/api/forma_presets")
+def forma_presets():
+    if not FORMA_PRESETS_PATH.is_file():
+        return JSONResponse({"error": "forma_presets.json not found"}, status_code=404)
+    return JSONResponse(json.loads(FORMA_PRESETS_PATH.read_text(encoding="utf-8")))
 
 
 @app.post("/api/generate")
@@ -865,6 +894,196 @@ async def generate_3d_multiview(request: Request):
     threading.Thread(
         target=run_hy3d_multiview_job,
         args=(job_id, hy3d_dir, find_blender_bin(), in_dir, out_dir, saved_inputs, cfg),
+        daemon=True,
+    ).start()
+    return {"job_id": job_id}
+
+
+def run_forma_job(
+    job_id: str,
+    blender_bin: str | None,
+    in_dir: Path,
+    out_dir: Path,
+    script_path: Path,
+    cfg: dict,
+):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_tail: collections.deque[str] = collections.deque(maxlen=40)
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(cfg.get("name", "model_forma"))).strip("_") or "model_forma"
+    cmd = [
+        sys.executable,
+        str(FORMA_SCRIPT),
+        "--script-file", str(script_path),
+        "--out-dir", str(out_dir),
+        "--name", safe_name,
+        "--strict", "1" if cfg.get("strict", True) else "0",
+        "--render-size", str(int(cfg.get("render_size", 640) or 640)),
+        "--unit", str(cfg.get("unit", "m") or "m"),
+    ]
+    try:
+        JOBS[job_id]["progress"] = 25
+        JOBS[job_id]["message"] = "Forma B-Rep 水密ジオメトリを評価中 (Zero-GPU)..."
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+        assert proc.stdout is not None
+        forma_report = None
+        for line in proc.stdout:
+            clean = line.rstrip()
+            if not clean:
+                continue
+            log_tail.append(clean)
+            if clean.startswith("{") and "\"ok\"" in clean:
+                try:
+                    forma_report = json.loads(clean)
+                except Exception:
+                    pass
+        rc = proc.wait()
+        if rc != 0:
+            JOBS[job_id].update({
+                "state": "error",
+                "error": f"Forma exited with code {rc}",
+                "log_tail": list(log_tail),
+            })
+            return
+
+        glb_path = out_dir / f"{safe_name}.glb"
+        if not glb_path.is_file():
+            JOBS[job_id].update({
+                "state": "error",
+                "error": "Forma GLB output not found.",
+                "log_tail": list(log_tail),
+            })
+            return
+
+        integrate_blender = bool(cfg.get("integrate_blender", False))
+        blend_path = out_dir / "scene_v5.blend"
+        turnaround_path = out_dir / "turnaround_sheet.png"
+        video_path = out_dir / "turntable.mp4"
+
+        if integrate_blender and blender_bin and BLENDER_V5_SCRIPT.is_file():
+            with GPU_LOCK:
+                free_comfy_vram()
+                JOBS[job_id]["progress"] = 70
+                JOBS[job_id]["message"] = "Blender 5.3 Cycles OptiX で統合中..."
+                b_cmd = [
+                    blender_bin,
+                    "--background",
+                    "--factory-startup",
+                    "--python", str(BLENDER_V5_SCRIPT),
+                    "--",
+                    "--glb", str(glb_path),
+                    "--out-blend", str(blend_path),
+                    "--out-dir", str(out_dir),
+                    "--samples", str(int(cfg.get("render_samples", 64) or 64)),
+                    "--video-samples", str(int(cfg.get("video_samples", 32) or 32)),
+                    "--video-frames", str(int(cfg.get("video_frames", 60) or 60)),
+                    "--yaw-deg", str(float(cfg.get("yaw_deg", 0.0) or 0.0)),
+                    "--backend", "OPTIX",
+                ]
+                if cfg.get("render_video", False):
+                    b_cmd.append("--render-video")
+                b_proc = subprocess.Popen(
+                    b_cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    errors="replace",
+                )
+                assert b_proc.stdout is not None
+                for bline in b_proc.stdout:
+                    bclean = bline.rstrip()
+                    if bclean:
+                        log_tail.append(bclean)
+                b_rc = b_proc.wait()
+                if b_rc != 0:
+                    JOBS[job_id].update({
+                        "state": "error",
+                        "error": f"Blender V5 integration exited with code {b_rc}",
+                        "log_tail": list(log_tail),
+                    })
+                    return
+
+        files_map = {
+            p.name: f"/api/render_output/{job_id}/{p.name}"
+            for p in sorted(out_dir.iterdir())
+            if p.is_file()
+        }
+        res_payload: dict = {
+            "state": "done",
+            "progress": 100,
+            "message": f"Forma 水密GLB 生成完了 ({glb_path.name})",
+            "output_url": f"/api/render_output/{job_id}/{glb_path.name}",
+            "output_filename": glb_path.name,
+            "glb_url": f"/api/render_output/{job_id}/{glb_path.name}",
+            "files": files_map,
+            "log_tail": list(log_tail),
+        }
+        if forma_report is not None:
+            res_payload["forma_report"] = forma_report
+        preview_path = out_dir / "forma_preview.png"
+        svg_path = out_dir / "forma_blueprint.svg"
+        if preview_path.is_file():
+            res_payload["preview_url"] = f"/api/render_output/{job_id}/{preview_path.name}"
+        if svg_path.is_file():
+            res_payload["blueprint_url"] = f"/api/render_output/{job_id}/{svg_path.name}"
+        if blend_path.is_file():
+            res_payload["blend_url"] = f"/api/render_output/{job_id}/{blend_path.name}"
+        if turnaround_path.is_file():
+            res_payload["turnaround_url"] = f"/api/render_output/{job_id}/{turnaround_path.name}"
+        if video_path.is_file():
+            res_payload["video_url"] = f"/api/render_output/{job_id}/{video_path.name}"
+        JOBS[job_id].update(res_payload)
+    except Exception as exc:
+        JOBS[job_id].update({
+            "state": "error",
+            "error": str(exc),
+            "log_tail": list(log_tail),
+        })
+    finally:
+        shutil.rmtree(in_dir, ignore_errors=True)
+
+
+@app.post("/api/generate_forma")
+async def generate_forma(request: Request):
+    denied = verify_auth(request)
+    if denied:
+        return denied
+
+    if not find_forma_cmd():
+        return JSONResponse(
+            {"error": "forma-3d / npx not found on server. Install Node.js or `npm i -g forma-3d`."},
+            status_code=503,
+        )
+
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "application/json" in ctype:
+        cfg = await request.json()
+    else:
+        form = await request.form()
+        cfg = json.loads(str(form.get("config", "{}") or "{}"))
+
+    script_text = str(cfg.get("script", "") or "").strip()
+    if not script_text:
+        return JSONResponse({"error": "Missing Forma-Pipe 'script' in request."}, status_code=400)
+
+    job_id = f"forma_{uuid.uuid4().hex[:10]}"
+    job_dir = RENDER_ROOT / job_id
+    in_dir = job_dir / "in"
+    out_dir = job_dir / "out"
+    in_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    script_path = in_dir / "input.forma"
+    script_path.write_text(script_text, encoding="utf-8")
+
+    JOBS[job_id] = {"state": "running", "progress": 10, "message": "Forma-Pipe スクリプトを受信しました"}
+    threading.Thread(
+        target=run_forma_job,
+        args=(job_id, find_blender_bin(), in_dir, out_dir, script_path, cfg),
         daemon=True,
     ).start()
     return {"job_id": job_id}

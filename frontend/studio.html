@@ -766,8 +766,20 @@
 
       <div class="m3-body">
 
-        <!-- TAB 0: Hunyuan3D-2mv Turnaround to 3D + Blender 5.3 -->
+        <!-- TAB 0: 3D Generation (Hunyuan3D-2mv OR Forma B-Rep) -->
         <div id="tab-gen3d" class="tab-pane m3-pane hidden" role="tabpanel" aria-labelledby="tabbtn-gen3d">
+          <div class="m3-card" style="padding:10px 12px;">
+            <div class="m3-section-header" style="margin-bottom:4px;">
+              <span class="m3-label" style="color:var(--md-on-surface)">生成エンジン選択</span>
+              <span id="gen3d-engine-tag" class="m3-label mono">Hunyuan3D-2mv</span>
+            </div>
+            <div class="m3-grid-2" id="gen3d-engine-tabs">
+              <button data-engine="hy3d" type="button" class="gen3d-eng-btn m3-chip is-active">有機キャラ (Hunyuan3D)</button>
+              <button data-engine="forma" type="button" class="gen3d-eng-btn m3-chip">精密小物・舞台 (Forma)</button>
+            </div>
+          </div>
+
+          <div id="hy3d-panel" class="m3-pane" style="gap:12px;">
           <div class="m3-card">
             <div class="m3-section-header">
               <span class="m3-label" style="color:var(--md-on-surface)">Hunyuan3D-2mv × Blender 5.3</span>
@@ -875,6 +887,55 @@
 
             <div id="hy3d-out-box" class="m3-card hidden"></div>
           </div>
+          </div><!-- /hy3d-panel -->
+
+          <!-- Engine 0B: Forma B-Rep Hard-Surface -->
+          <div id="forma-panel" class="m3-pane hidden" style="gap:12px;">
+            <div class="m3-card">
+              <div class="m3-section-header">
+                <span class="m3-label" style="color:var(--md-on-surface)">Forma B-Rep 水密CAD生成</span>
+                <span class="m3-label mono">Zero-GPU · ~17ms</span>
+              </div>
+              <div id="forma-preset-grid" class="m3-grid-2">
+                <button data-fp="dslr_camera" type="button" class="fp-btn m3-chip is-active">一眼レフ筐体</button>
+                <button data-fp="smartwatch" type="button" class="fp-btn m3-chip">スマートウォッチ</button>
+                <button data-fp="product_pedestal" type="button" class="fp-btn m3-chip">展示台座</button>
+                <button data-fp="arch_stage" type="button" class="fp-btn m3-chip">建築ステージ</button>
+              </div>
+              <p id="forma-preset-desc" class="m3-helper">
+                Camera Boy 用の一眼レフカメラ筐体・ペンタプリズム・3段ズーム鏡筒・前玉ガラス・シャッターダイヤル（水密GLB）
+              </p>
+              <label class="m3-field-group">
+                <span class="m3-label">Forma-Pipe スクリプト（編集可）</span>
+                <textarea id="txt-forma-script" rows="6" class="m3-textarea mono" style="font-size:10.3px;"></textarea>
+              </label>
+              <label class="m3-check-row">
+                <input id="chk-forma-blender" type="checkbox" />
+                <span>Blender 5.3 OptiX で追加統合 (.blend + 三面図)</span>
+              </label>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:10px;">
+              <button id="btn-gen-forma" type="button" class="m3-btn m3-btn-filled m3-btn-lg">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="12 2 22 8.5 22 15.5 12 22 2 15.5 2 8.5 12 2"/>
+                  <line x1="12" y1="22" x2="12" y2="15.5"/>
+                  <polyline points="22 8.5 12 15.5 2 8.5"/>
+                </svg>
+                <span>Forma で水密 GLB 生成 (Zero-GPU)</span>
+              </button>
+
+              <div id="forma-prog-box" class="m3-card hidden">
+                <div class="m3-section-header">
+                  <label for="forma-prog-bar" id="forma-prog-msg" class="m3-label" role="status" aria-live="polite" style="color:var(--md-on-surface)">待機中...</label>
+                  <span id="forma-prog-pct" class="m3-label mono">0%</span>
+                </div>
+                <progress id="forma-prog-bar" class="m3-progress" max="100" value="0"></progress>
+              </div>
+
+              <div id="forma-out-box" class="m3-card hidden"></div>
+            </div>
+          </div><!-- /forma-panel -->
         </div>
 
         <!-- TAB 1: Stage, Camera & Lighting -->
@@ -2116,10 +2177,15 @@
         document.getElementById('backend-dot').className = 'm3-dot m3-dot-ok';
         document.getElementById('backend-label').textContent = `L4 接続済 (${d.gpu || 'GPU'})`;
         const parts = [d.gpu || 'GPU'];
+        if (d.forma_ready) parts.push('Forma OK');
         if (d.hunyuan3d_ready) parts.push('Hunyuan3D OK');
         if (d.blender_ready) parts.push('Blender 5.3 OK');
         parts.push(`ComfyUI ${d.comfy_ready ? 'OK' : '未構成/OFF'}`);
         document.getElementById('gpu-info').textContent = parts.join(' · ');
+        fetch(`${backendBase}/api/forma_presets`, { headers: authHeaders() })
+          .then(r => r.ok ? r.json() : null)
+          .then(list => { if (Array.isArray(list) && list.length) { formaPresetMap = Object.fromEntries(list.map(p => [p.id, p])); } })
+          .catch(() => {});
       } catch {
         backendOK = false;
         document.getElementById('backend-dot').className = 'm3-dot m3-dot-warn';
@@ -2322,6 +2388,139 @@
       }
     });
 
+    // =========================================================================
+    // 4c. Forma B-Rep Hard-Surface Generation + Auto-Load into Live Stage
+    // =========================================================================
+    const DEFAULT_FORMA_PRESETS = [
+      {
+        id: 'dslr_camera',
+        description: 'Camera Boy 用の一眼レフカメラ筐体・ペンタプリズム・3段ズーム鏡筒・前玉ガラス・シャッターダイヤル（水密GLB）',
+        script: `units("m")\nbody = box(0.146, 0.058, 0.088, z0=0.0) | bevel(vertical, 0.008, segs=3) | bevel(top_rim, 0.004, segs=2) | mat("camera_leather", color=(0.08, 0.08, 0.09), roughness=0.72) | group("camera")\ngrip = box(0.036, 0.052, 0.082, at=(0.058, -0.016, 0.041)) | bevel(vertical, 0.010, segs=3) | mat("grip_rubber", color=(0.05, 0.05, 0.06), roughness=0.82) | group("camera")\nprism = box(0.054, 0.044, 0.026, at=(0.0, 0.002, 0.100)) | bevel(top_rim, 0.006, segs=2) | mat("camera_magnesium", color=(0.14, 0.14, 0.16), metallic=0.35, roughness=0.42) | group("camera")\nbarrel_base = cyl(0.036, 0.036, segs=48, axis=y, at=(0.0, -0.045, 0.044)) | smooth(35) | mat("lens_barrel", color=(0.10, 0.10, 0.11), roughness=0.45) | group("camera/lens")\nfocus_ring = pipe(0.0375, 0.0345, 0.016, segs=48) | rot(90, 0, 0) | move(0.0, -0.048, 0.044) | smooth(35) | mat("focus_rubber", color=(0.05, 0.05, 0.055), roughness=0.85) | group("camera/lens")\nred_ring = pipe(0.0368, 0.0340, 0.004, segs=48) | rot(90, 0, 0) | move(0.0, -0.064, 0.044) | smooth(35) | mat("accent_orange", color=(0.92, 0.28, 0.08), roughness=0.32) | group("camera/lens")\nhood = pipe(0.039, 0.034, 0.020, segs=48) | rot(90, 0, 0) | move(0.0, -0.075, 0.044) | smooth(35) | mat("lens_hood", color=(0.08, 0.08, 0.09), roughness=0.58) | group("camera/lens")\nglass = sphere(0.032, segs=36) | scale(1.0, 0.22, 1.0) | move(0.0, -0.068, 0.044) | smooth(35) | mat("lens_glass", color=(0.10, 0.22, 0.35), metallic=0.1, roughness=0.05) | group("camera/lens")\nshutter_dial = cyl(0.011, 0.008, segs=24, at=(0.052, -0.008, 0.092)) | smooth(35) | mat("silver_metal", color=(0.76, 0.78, 0.82), metallic=0.9, roughness=0.24) | group("camera/controls")\nmode_dial = cyl(0.013, 0.009, segs=24, at=(-0.045, 0.0, 0.092)) | smooth(35) | mat("dial_black", color=(0.15, 0.15, 0.17), metallic=0.6, roughness=0.35) | group("camera/controls")`
+      },
+      {
+        id: 'smartwatch',
+        description: 'Camera Boy 左手首用スマートウォッチ筐体・ベゼル・蛍光グリーン画面・リューズ・上下バンドラグ',
+        script: `units("m")\ncase_body = box(0.040, 0.046, 0.011, z0=0.0) | bevel(vertical, 0.007, segs=3) | bevel(top_rim, 0.002, segs=2) | mat("watch_case", color=(0.16, 0.17, 0.19), metallic=0.75, roughness=0.32) | group("watch")\nscreen = box(0.032, 0.038, 0.002, at=(0.0, 0.0, 0.011)) | bevel(vertical, 0.004, segs=2) | mat("watch_oled", color=(0.12, 0.88, 0.42), roughness=0.12, emissive=(0.12, 0.92, 0.44)) | group("watch")\ncrown = cyl(0.0032, 0.0045, segs=20, axis=x, at=(0.022, 0.006, 0.0055)) | smooth(35) | mat("watch_crown", color=(0.95, 0.42, 0.12), metallic=0.8, roughness=0.25) | group("watch")\nstrap_top = box(0.024, 0.028, 0.005, at=(0.0, 0.034, 0.004)) | bevel(top_rim, 0.001, segs=2) | mat("watch_band", color=(0.09, 0.09, 0.10), roughness=0.78) | group("watch/band")\nstrap_bot = box(0.024, 0.028, 0.005, at=(0.0, -0.034, 0.004)) | bevel(top_rim, 0.001, segs=2) | mat("watch_band", color=(0.09, 0.09, 0.10), roughness=0.78) | group("watch/band")`
+      },
+      {
+        id: 'product_pedestal',
+        description: 'キャラクターや製品を乗せて回すスタジオ展示台座・オレンジ発光リング・バックウォール（16:9 CM向け）',
+        script: `units("m")\nplinth_base = cyl(1.15, 0.18, segs=64, z0=0.0) | bevel(top_rim, 0.02, segs=3) | smooth(35) | mat("slate_base", color=(0.11, 0.12, 0.14), roughness=0.45) | group("stage")\naccent_ring = pipe(1.06, 1.01, 0.025, z0=0.18, segs=64) | smooth(35) | mat("neon_orange", color=(1.0, 0.45, 0.11), roughness=0.2, emissive=(1.0, 0.42, 0.08)) | group("stage")\ntop_disk = cyl(0.98, 0.05, segs=64, z0=0.18) | bevel(top_rim, 0.015, segs=2) | smooth(35) | mat("brushed_stage", color=(0.20, 0.21, 0.24), metallic=0.45, roughness=0.36) | group("stage")\npillar_l = box(0.28, 0.28, 1.40, at=(-1.45, 0.95, 0.70)) | bevel(vertical, 0.03, segs=2) | mat("arch_concrete", color=(0.16, 0.17, 0.20), roughness=0.75) | group("stage/props")\npillar_r = box(0.28, 0.28, 1.85, at=(1.45, 0.95, 0.925)) | bevel(vertical, 0.03, segs=2) | mat("arch_concrete", color=(0.16, 0.17, 0.20), roughness=0.75) | group("stage/props")`
+      },
+      {
+        id: 'arch_stage',
+        description: '18種カメラワーク検証＆MiniMax H3 背景用のモダニズム建築パビリオン（開口カット・ステップ・キャノピー）',
+        script: `units("m")\ndeck = box(4.2, 3.6, 0.22, z0=0.0) | bevel(top_rim, 0.03, segs=2) | mat("deck_stone", color=(0.15, 0.16, 0.19), roughness=0.68) | group("pavilion")\nmain_wall = box(3.4, 0.36, 2.2, at=(0.0, 1.25, 1.32)) | cut(box(1.5, 0.6, 1.55, at=(-0.4, 1.25, 1.05))) | bevel(vertical, 0.03, segs=2) | mat("concrete", color=(0.26, 0.27, 0.30), roughness=0.72) | group("pavilion")\ncanopy = box(3.8, 2.4, 0.14, at=(0.0, 0.35, 2.48)) | bevel(all, 0.025, segs=2) | mat("dark_steel", color=(0.10, 0.11, 0.13), metallic=0.6, roughness=0.38) | group("pavilion")\ncol_fl = cyl(0.11, 2.2, segs=24, at=(-1.55, -0.55, 1.32)) | smooth(35) | mat("steel", color=(0.68, 0.70, 0.74), metallic=0.85, roughness=0.28) | group("pavilion")\ncol_fr = cyl(0.11, 2.2, segs=24, at=(1.55, -0.55, 1.32)) | smooth(35) | mat("steel", color=(0.68, 0.70, 0.74), metallic=0.85, roughness=0.28) | group("pavilion")\nsign_bar = box(0.95, 0.08, 0.18, at=(0.95, 1.02, 1.75)) | mat("accent_glow", color=(1.0, 0.45, 0.12), emissive=(0.95, 0.40, 0.08), roughness=0.25) | group("pavilion")`
+      }
+    ];
+    let formaPresetMap = Object.fromEntries(DEFAULT_FORMA_PRESETS.map(p => [p.id, p]));
+    let activeFormaId = 'dslr_camera';
+
+    function switchGen3dEngine(eng) {
+      const isForma = eng === 'forma';
+      document.querySelectorAll('.gen3d-eng-btn').forEach(b => b.classList.toggle('is-active', b.dataset.engine === eng));
+      document.getElementById('hy3d-panel').classList.toggle('hidden', isForma);
+      document.getElementById('forma-panel').classList.toggle('hidden', !isForma);
+      document.getElementById('gen3d-engine-tag').textContent = isForma ? 'Forma B-Rep' : 'Hunyuan3D-2mv';
+    }
+    document.querySelectorAll('.gen3d-eng-btn').forEach(b => b.addEventListener('click', () => switchGen3dEngine(b.dataset.engine)));
+
+    function applyFormaPreset(id) {
+      const item = formaPresetMap[id];
+      if (!item) return;
+      activeFormaId = id;
+      document.querySelectorAll('.fp-btn').forEach(b => b.classList.toggle('is-active', b.dataset.fp === id));
+      document.getElementById('txt-forma-script').value = item.script;
+      document.getElementById('forma-preset-desc').textContent = item.description || '';
+    }
+    document.querySelectorAll('.fp-btn').forEach(b => b.addEventListener('click', () => applyFormaPreset(b.dataset.fp)));
+    applyFormaPreset('dslr_camera');
+
+    const initEngParam = new URLSearchParams(location.search).get('engine');
+    if (initEngParam === 'forma') switchGen3dEngine('forma');
+
+    document.getElementById('btn-gen-forma').addEventListener('click', async () => {
+      const pBox = document.getElementById('forma-prog-box');
+      const pMsg = document.getElementById('forma-prog-msg');
+      const pPct = document.getElementById('forma-prog-pct');
+      const pBar = document.getElementById('forma-prog-bar');
+      const oBox = document.getElementById('forma-out-box');
+      const script = document.getElementById('txt-forma-script').value.trim();
+
+      if (!script) { showToast('Forma-Pipe スクリプトを入力してください'); return; }
+      if (!backendOK) {
+        pBox.classList.remove('hidden');
+        pMsg.textContent = 'サーバー未接続です。Colab L4 接続またはローカル studio_server.py を起動してください（MCP ならローカルのみで即時生成できます）。';
+        pPct.textContent = '--'; pBar.value = 0;
+        return;
+      }
+
+      try {
+        pBox.classList.remove('hidden'); oBox.classList.add('hidden');
+        pMsg.textContent = 'Forma B-Rep 水密ジオメトリを評価中...'; pPct.textContent = '20%'; pBar.value = 20;
+
+        const res = await fetch(`${backendBase}/api/generate_forma`, {
+          method: 'POST',
+          headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            script,
+            name: activeFormaId || 'forma_part',
+            strict: true,
+            integrate_blender: document.getElementById('chk-forma-blender').checked,
+            render_samples: 64,
+          }),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        const job = await res.json();
+
+        while (true) {
+          await new Promise(r => setTimeout(r, 1200));
+          const stRes = await fetch(`${backendBase}/api/status/${job.job_id}`, { headers: authHeaders() });
+          if (!stRes.ok) throw new Error(await stRes.text());
+          const st = await stRes.json();
+          const pct = Number(st.progress || 40);
+          pMsg.textContent = st.message || 'Forma 生成中...';
+          pPct.textContent = `${pct}%`; pBar.value = pct;
+
+          if (st.state === 'done') {
+            const glbSrc = withToken(st.glb_url || st.output_url);
+            const glbResp = await fetch(glbSrc);
+            if (glbResp.ok) {
+              parseGLB(await glbResp.arrayBuffer());
+              document.getElementById('scene-badge').textContent = `Forma: ${st.output_filename || 'model_forma.glb'}`;
+              showToast('Forma 水密 GLB を 3D ステージへロードしました');
+            }
+            const imgUrl = st.turnaround_url || st.preview_url;
+            const prevHtml = imgUrl
+              ? `<img src="${withToken(imgUrl)}" alt="Forma Preview" style="width:100%; border-radius:6px; border:1px solid var(--md-outline-variant);" />`
+              : '';
+            const svgBtn = st.blueprint_url
+              ? `<a href="${withToken(st.blueprint_url)}" download class="m3-btn m3-btn-outlined m3-btn-sm" style="text-decoration:none;">SVG 図面保存</a>`
+              : '';
+            const blendBtn = st.blend_url
+              ? `<a href="${withToken(st.blend_url)}" download class="m3-btn m3-btn-outlined m3-btn-sm" style="text-decoration:none;">.blend 保存</a>`
+              : '';
+            oBox.classList.remove('hidden');
+            oBox.innerHTML = `
+              <div style="font-size:10.8px; font-weight:700; color:var(--md-primary);">Forma 水密 GLB 生成完了</div>
+              ${prevHtml}
+              <div class="m3-grid-2">
+                <a href="${glbSrc}" download class="m3-btn m3-btn-tonal m3-btn-sm" style="text-decoration:none;">.glb 保存</a>
+                ${svgBtn}
+              </div>
+              ${blendBtn}
+              <button id="btn-forma-go-stage" type="button" class="m3-btn m3-btn-filled m3-btn-sm">1. ステージでカメラ演出へ進む</button>
+            `;
+            document.getElementById('btn-forma-go-stage').addEventListener('click', () => switchTab('stage'));
+            break;
+          }
+          if (st.state === 'error') throw new Error(st.error || 'Forma 生成エラー');
+        }
+      } catch (e) {
+        pMsg.textContent = 'エラー: ' + e.message;
+      }
+    });
+
     document.getElementById('btn-shutdown').addEventListener('click', async () => {
       if (!backendOK) { showToast('現在 Colab L4 サーバー未接続です'); return; }
       if (!confirm('Google Colab の L4 GPU ランタイムを切断・削除しますか？')) return;
@@ -2378,7 +2577,7 @@
       lastT = now;
     }
     if (!isManual) requestAnimationFrame(loop);
-    window.__UNIVERSAL_STUDIO__ = { renderFrame, loadPresetScene, showCamPreview, hideCamPreview, switchTab, CAM_CATALOG };
+    window.__UNIVERSAL_STUDIO__ = { renderFrame, loadPresetScene, showCamPreview, hideCamPreview, switchTab, switchGen3dEngine, CAM_CATALOG };
   })();
   </script>
 </body>
