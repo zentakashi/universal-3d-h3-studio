@@ -96,13 +96,47 @@ def _build_multipart_body(
 
 
 def _http_upload_blend(url: str, blend_path: Path, cfg: dict[str, Any], timeout: float = 300.0) -> dict[str, Any]:
-    body, content_type = _build_multipart_body(
+    return _http_upload_multifile(
+        url,
         fields={"config": json.dumps(cfg)},
-        file_field="blend_file",
-        file_path=blend_path,
+        files={"blend_file": blend_path},
+        timeout=timeout,
     )
+
+
+def _http_upload_multifile(
+    url: str,
+    fields: dict[str, str],
+    files: dict[str, Path],
+    timeout: float = 300.0,
+) -> dict[str, Any]:
+    boundary = f"----WebKitFormBoundary{uuid.uuid4().hex}"
+    b_boundary = boundary.encode("ascii")
+    parts: list[bytes] = []
+
+    for name, val in fields.items():
+        parts.append(
+            b"--" + b_boundary + b"\r\n"
+            + f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8")
+            + val.encode("utf-8")
+            + b"\r\n"
+        )
+
+    for file_field, file_path in files.items():
+        raw_bytes = file_path.read_bytes()
+        safe_name = file_path.name.replace('"', "_")
+        parts.append(
+            b"--" + b_boundary + b"\r\n"
+            + f'Content-Disposition: form-data; name="{file_field}"; filename="{safe_name}"\r\n'.encode("utf-8")
+            + b"Content-Type: application/octet-stream\r\n\r\n"
+            + raw_bytes
+            + b"\r\n"
+        )
+    parts.append(b"--" + b_boundary + b"--\r\n")
+    body = b"".join(parts)
+
     headers = _auth_headers()
-    headers["Content-Type"] = content_type
+    headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
     headers["Content-Length"] = str(len(body))
     req = urllib.request.Request(url, data=body, method="POST", headers=headers)
     try:
@@ -110,7 +144,7 @@ def _http_upload_blend(url: str, blend_path: Path, cfg: dict[str, Any], timeout:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         err_body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {exc.code} uploading .blend to {url}: {err_body}") from exc
+        raise RuntimeError(f"HTTP {exc.code} uploading to {url}: {err_body}") from exc
 
 
 def _download_file(url: str, dest_dir: Path, filename: str, timeout: float = 300.0) -> Path:
@@ -376,6 +410,94 @@ def tool_shutdown_colab_l4_runtime(_: dict[str, Any]) -> dict[str, Any]:
     return _http_json("POST", f"{url}/api/shutdown_runtime", timeout=15.0)
 
 
+def tool_generate_3d_from_turnaround_on_colab(args: dict[str, Any]) -> dict[str, Any]:
+    url = _require_colab_url()
+    files: dict[str, Path] = {}
+    mapping = (
+        ("turnaround_sheet", "turnaround_sheet"),
+        ("front_image", "front"),
+        ("left_image", "left"),
+        ("right_image", "right"),
+        ("back_image", "back"),
+    )
+    for arg_key, form_key in mapping:
+        raw = str(args.get(arg_key, "") or "").strip()
+        if raw:
+            p = Path(raw).expanduser().resolve()
+            if not p.is_file():
+                raise FileNotFoundError(f"Input image '{arg_key}' not found: {p}")
+            files[form_key] = p
+
+    if not files:
+        raise ValueError("Provide 'turnaround_sheet' or at least 'front_image'.")
+
+    cfg = {
+        "side_view_key": str(args.get("side_view_key", "left") or "left"),
+        "octree_resolution": int(args.get("octree_resolution", 380) or 380),
+        "steps": int(args.get("steps", 35) or 35),
+        "num_chunks": int(args.get("num_chunks", 20000) or 20000),
+        "seed": int(args.get("seed", 42) or 42),
+        "paint_textures": bool(args.get("paint_textures", True)),
+        "integrate_blender": bool(args.get("integrate_blender", True)),
+        "render_samples": int(args.get("render_samples", 64) or 64),
+        "render_video": bool(args.get("render_video", False)),
+        "video_frames": int(args.get("video_frames", 60) or 60),
+        "video_samples": int(args.get("video_samples", 32) or 32),
+        "yaw_deg": float(args.get("yaw_deg", 0.0) or 0.0),
+    }
+
+    out_dir = Path(str(args.get("output_dir") or STATE["output_dir"])).expanduser().resolve()
+    queued = _http_upload_multifile(
+        f"{url}/api/generate_3d_multiview",
+        fields={"config": json.dumps(cfg)},
+        files=files,
+        timeout=300.0,
+    )
+    job_id = queued["job_id"]
+
+    if not bool(args.get("wait", True)):
+        return {
+            "job_id": job_id,
+            "state": "running",
+            "message": "Hunyuan3D-2mv generation queued on Colab L4. Poll with get_colab_job_status(job_id).",
+        }
+
+    while True:
+        st = _http_json("GET", f"{url}/api/status/{urllib.parse.quote(job_id)}", timeout=20.0)
+        state = st.get("state")
+        if state == "done":
+            job_out_dir = out_dir / job_id
+            downloaded: dict[str, dict[str, Any]] = {}
+            files_map = st.get("files") or {}
+            if not files_map and st.get("output_url"):
+                fname = st.get("output_filename") or "model_textured.glb"
+                files_map = {fname: st["output_url"]}
+
+            for fname, rel_url in files_map.items():
+                dl_url = rel_url if str(rel_url).startswith("http") else f"{url}{rel_url}"
+                saved = _download_file(dl_url, job_out_dir, fname)
+                downloaded[fname] = {"path": str(saved), "size_bytes": saved.stat().st_size}
+
+            result: dict[str, Any] = {
+                "job_id": job_id,
+                "state": "done",
+                "message": st.get("message", "3D generation completed"),
+                "output_dir": str(job_out_dir),
+                "downloaded_files": downloaded,
+            }
+            if bool(args.get("shutdown_after_render", False)):
+                try:
+                    result["runtime_shutdown"] = _http_json("POST", f"{url}/api/shutdown_runtime", timeout=15.0)
+                except Exception as exc:
+                    result["runtime_shutdown_warning"] = str(exc)
+            return result
+        if state == "error":
+            tail = "\n".join(st.get("log_tail", [])[-20:])
+            err = st.get("error", "Unknown Hunyuan3D error")
+            raise RuntimeError(f"Colab 3D generation failed ({job_id}): {err}\n{tail}".strip())
+        time.sleep(3.0)
+
+
 RENDER_PARAM_PROPERTIES: dict[str, Any] = {
     "mode": {"type": "string", "enum": ["still", "animation"], "default": "still"},
     "samples": {"type": "integer", "default": 128, "minimum": 1},
@@ -453,6 +575,33 @@ TOOLS = [
         },
     },
     {
+        "name": "generate_3d_from_turnaround_on_colab",
+        "description": "Upload a 3-view turnaround sheet (or individual front/left/back images) to Colab L4, run Hunyuan3D-2mv + Paint + optional Blender 5.3 Cycles OptiX integration, download .glb/.blend/renders locally, and optionally shut down L4 runtime.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "turnaround_sheet": {"type": "string", "description": "Path to a 3-view turnaround image (auto-sliced into front/left/back)"},
+                "front_image": {"type": "string", "description": "Path to front image (when not using turnaround_sheet)"},
+                "left_image": {"type": "string", "description": "Optional path to left profile image"},
+                "right_image": {"type": "string", "description": "Optional path to right profile image"},
+                "back_image": {"type": "string", "description": "Optional path to back image"},
+                "side_view_key": {"type": "string", "enum": ["left", "right"], "default": "left"},
+                "octree_resolution": {"type": "integer", "default": 380},
+                "steps": {"type": "integer", "default": 35},
+                "seed": {"type": "integer", "default": 42},
+                "paint_textures": {"type": "boolean", "default": True},
+                "integrate_blender": {"type": "boolean", "default": True},
+                "render_samples": {"type": "integer", "default": 64},
+                "render_video": {"type": "boolean", "default": False},
+                "video_frames": {"type": "integer", "default": 60},
+                "yaw_deg": {"type": "number", "default": 0.0},
+                "output_dir": {"type": "string", "default": ""},
+                "wait": {"type": "boolean", "default": True},
+                "shutdown_after_render": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
         "name": "shutdown_colab_l4_runtime",
         "description": "Terminate the Google Colab L4 runtime immediately (calls google.colab.runtime.unassign()) to stop compute unit consumption.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -464,6 +613,7 @@ DISPATCH = {
     "colab_health_check": tool_colab_health_check,
     "pack_and_render_active_blender_scene": tool_pack_and_render_active_blender_scene,
     "render_blend_file_on_colab": tool_render_blend_file_on_colab,
+    "generate_3d_from_turnaround_on_colab": tool_generate_3d_from_turnaround_on_colab,
     "get_colab_job_status": tool_get_colab_job_status,
     "shutdown_colab_l4_runtime": tool_shutdown_colab_l4_runtime,
 }

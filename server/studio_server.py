@@ -37,7 +37,10 @@ COMFY_OUTPUT = COMFY_ROOT / "output"
 STUDIO_HTML = Path(__file__).resolve().parent.parent / "frontend" / "studio.html"
 CAMERA_PRESETS_PATH = Path(__file__).resolve().parent.parent / "templates" / "camera_presets.json"
 BLENDER_SCRIPT = Path(__file__).resolve().parent / "blender_render_optix.py"
+HY3D_SCRIPT = Path(__file__).resolve().parent / "hunyuan3d_runner.py"
+BLENDER_V5_SCRIPT = Path(__file__).resolve().parent / "blender_integrate_v5.py"
 STUDIO_API_TOKEN = os.environ.get("STUDIO_API_TOKEN", "").strip()
+GPU_LOCK = threading.Lock()
 
 
 def _resolve_render_root() -> Path:
@@ -81,6 +84,36 @@ def is_comfy_ready() -> bool:
         return True
     except Exception:
         return False
+
+
+def free_comfy_vram() -> None:
+    """Ask ComfyUI to unload models cleanly so Hunyuan3D/Blender get full L4 VRAM."""
+    try:
+        req = urllib.request.Request(
+            f"{COMFY_URL}/free",
+            data=json.dumps({"unload_models": True, "free_memory": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        urllib.request.urlopen(req, timeout=3.0)
+    except Exception:
+        pass
+
+
+def find_hunyuan3d_dir() -> str | None:
+    candidates: list[str] = []
+    env_dir = os.environ.get("HUNYUAN3D_DIR", "").strip()
+    if env_dir:
+        candidates.append(env_dir)
+    candidates.extend([
+        "/content/Hunyuan3D-2",
+        str(Path(__file__).resolve().parent.parent / "Hunyuan3D-2"),
+    ])
+    for cand in candidates:
+        p = Path(cand)
+        if (p / "hy3dgen").is_dir():
+            return str(p)
+    return None
 
 
 def find_blender_bin() -> str | None:
@@ -302,6 +335,22 @@ def build_comfy_workflow(
     return wf
 
 
+def run_comfy_job(job_id: str, wf: dict, prefix: str, target_w: int, target_h: int, target_fps: int):
+    with GPU_LOCK:
+        try:
+            JOBS[job_id]["message"] = "GPU準備中 (ComfyUI キュー投入)..."
+            req = urllib.request.Request(
+                f"{COMFY_URL}/prompt",
+                data=json.dumps({"prompt": wf}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                prompt_id = json.loads(resp.read().decode())["prompt_id"]
+            poll_job(job_id, prompt_id, prefix, target_w, target_h, target_fps)
+        except Exception as e:
+            JOBS[job_id].update({"state": "error", "error": str(e)})
+
+
 def poll_job(job_id: str, prompt_id: str, prefix: str, target_w: int, target_h: int, target_fps: int):
     t0 = time.time()
     try:
@@ -396,42 +445,44 @@ def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Pa
     )
 
     try:
-        JOBS[job_id]["message"] = f"Blender ({engine}/{device}) レンダリング開始..."
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-        )
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            clean = line.rstrip()
-            if clean:
-                log_tail.append(clean)
-            m_fra = re.search(r"Fra:(\d+)", clean)
-            m_smp = re.search(r"Sample\s+(\d+)/(\d+)", clean)
-            if m_fra or m_smp:
-                cur_fra = int(m_fra.group(1)) if m_fra else None
-                if m_smp:
-                    s_cur, s_tot = int(m_smp.group(1)), max(1, int(m_smp.group(2)))
-                    if mode == "still":
-                        pct = min(92, 10 + int(82 * s_cur / s_tot))
-                    elif total_frames and cur_fra is not None and frame_start is not None:
-                        f_idx = max(0, cur_fra - int(frame_start))
-                        pct = min(92, 10 + int(82 * (f_idx + s_cur / s_tot) / total_frames))
-                    else:
-                        pct = min(90, JOBS[job_id].get("progress", 15))
-                    JOBS[job_id]["progress"] = pct
-                    JOBS[job_id]["message"] = (
-                        f"Frame {cur_fra} · Sample {s_cur}/{s_tot}"
-                        if cur_fra is not None
-                        else f"Sample {s_cur}/{s_tot}"
-                    )
-                elif cur_fra is not None:
-                    JOBS[job_id]["message"] = f"Rendering Frame {cur_fra}..."
+        with GPU_LOCK:
+            free_comfy_vram()
+            JOBS[job_id]["message"] = f"Blender ({engine}/{device}) レンダリング開始..."
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="replace",
+            )
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                clean = line.rstrip()
+                if clean:
+                    log_tail.append(clean)
+                m_fra = re.search(r"Fra:(\d+)", clean)
+                m_smp = re.search(r"Sample\s+(\d+)/(\d+)", clean)
+                if m_fra or m_smp:
+                    cur_fra = int(m_fra.group(1)) if m_fra else None
+                    if m_smp:
+                        s_cur, s_tot = int(m_smp.group(1)), max(1, int(m_smp.group(2)))
+                        if mode == "still":
+                            pct = min(92, 10 + int(82 * s_cur / s_tot))
+                        elif total_frames and cur_fra is not None and frame_start is not None:
+                            f_idx = max(0, cur_fra - int(frame_start))
+                            pct = min(92, 10 + int(82 * (f_idx + s_cur / s_tot) / total_frames))
+                        else:
+                            pct = min(90, JOBS[job_id].get("progress", 15))
+                        JOBS[job_id]["progress"] = pct
+                        JOBS[job_id]["message"] = (
+                            f"Frame {cur_fra} · Sample {s_cur}/{s_tot}"
+                            if cur_fra is not None
+                            else f"Sample {s_cur}/{s_tot}"
+                        )
+                    elif cur_fra is not None:
+                        JOBS[job_id]["message"] = f"Rendering Frame {cur_fra}..."
 
-        rc = proc.wait()
+            rc = proc.wait()
         if rc != 0:
             JOBS[job_id].update({
                 "state": "error",
@@ -542,6 +593,7 @@ def health():
         "comfy_ready": is_comfy_ready(),
         "blender_ready": bool(blender_bin),
         "blender_version": get_blender_version(blender_bin),
+        "hunyuan3d_ready": bool(find_hunyuan3d_dir()),
         "auth_required": bool(STUDIO_API_TOKEN),
     }
 
@@ -592,23 +644,230 @@ async def generate(request: Request):
             auds.append(dst.name)
 
     wf = build_comfy_workflow(cfg, imgs, vids, auds)
-    req = urllib.request.Request(
-        f"{COMFY_URL}/prompt",
-        data=json.dumps({"prompt": wf}).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        prompt_id = json.loads(resp.read().decode())["prompt_id"]
-
     job_id = uuid.uuid4().hex[:10]
     mode = cfg.get("mode", "ref2va").lower()
-    JOBS[job_id] = {"state": "running", "progress": 25, "message": "ComfyUI キューに投入しました"}
+    JOBS[job_id] = {"state": "running", "progress": 20, "message": "ComfyUI キュー待機中..."}
     threading.Thread(
-        target=poll_job,
-        args=(job_id, prompt_id, f"h3_{mode}", target_w, target_h, target_fps),
+        target=run_comfy_job,
+        args=(job_id, wf, f"h3_{mode}", target_w, target_h, target_fps),
         daemon=True,
     ).start()
-    return {"job_id": job_id, "prompt_id": prompt_id}
+    return {"job_id": job_id}
+
+
+def run_hy3d_multiview_job(
+    job_id: str,
+    hy3d_dir: str,
+    blender_bin: str | None,
+    in_dir: Path,
+    out_dir: Path,
+    saved_inputs: dict[str, Path],
+    cfg: dict,
+):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_tail: collections.deque[str] = collections.deque(maxlen=50)
+    cmd = [
+        sys.executable,
+        str(HY3D_SCRIPT),
+        "--out-dir", str(out_dir),
+        "--hy3d-dir", hy3d_dir,
+        "--side-view-key", str(cfg.get("side_view_key", "left") or "left"),
+        "--octree", str(int(cfg.get("octree_resolution", 380) or 380)),
+        "--steps", str(int(cfg.get("steps", 35) or 35)),
+        "--num-chunks", str(int(cfg.get("num_chunks", 20000) or 20000)),
+        "--seed", str(int(cfg.get("seed", 42) or 42)),
+        "--paint", "1" if cfg.get("paint_textures", True) else "0",
+    ]
+    if "turnaround_sheet" in saved_inputs:
+        cmd.extend(["--sheet", str(saved_inputs["turnaround_sheet"])])
+    else:
+        for k in ("front", "left", "right", "back"):
+            if k in saved_inputs:
+                cmd.extend([f"--{k}", str(saved_inputs[k])])
+
+    try:
+        with GPU_LOCK:
+            free_comfy_vram()
+            JOBS[job_id]["message"] = "Hunyuan3D-2mv 3D生成を開始..."
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="replace",
+            )
+            assert proc.stdout is not None
+            final_glb_path = None
+            for line in proc.stdout:
+                clean = line.rstrip()
+                if not clean:
+                    continue
+                log_tail.append(clean)
+                if clean.startswith("[HY3D] PROGRESS "):
+                    parts = clean.split(" ", 3)
+                    if len(parts) >= 4:
+                        try:
+                            JOBS[job_id]["progress"] = int(parts[2])
+                        except ValueError:
+                            pass
+                        JOBS[job_id]["message"] = parts[3]
+                elif clean.startswith("[HY3D] DONE "):
+                    final_glb_path = Path(clean.split("[HY3D] DONE ", 1)[1].strip())
+
+            rc = proc.wait()
+            if rc != 0:
+                JOBS[job_id].update({
+                    "state": "error",
+                    "error": f"Hunyuan3D worker exited with code {rc}",
+                    "log_tail": list(log_tail),
+                })
+                return
+
+            if final_glb_path is None or not final_glb_path.is_file():
+                tex_cand = out_dir / "model_textured.glb"
+                raw_cand = out_dir / "model_raw.glb"
+                final_glb_path = tex_cand if tex_cand.is_file() else raw_cand
+
+            if not final_glb_path.is_file():
+                JOBS[job_id].update({
+                    "state": "error",
+                    "error": "生成された GLB ファイルが見つかりませんでした。",
+                    "log_tail": list(log_tail),
+                })
+                return
+
+            integrate_blender = bool(cfg.get("integrate_blender", True))
+            blend_path = out_dir / "scene_v5.blend"
+            turnaround_path = out_dir / "turnaround_sheet.png"
+            video_path = out_dir / "turntable.mp4"
+
+            if integrate_blender and blender_bin and BLENDER_V5_SCRIPT.is_file():
+                JOBS[job_id]["progress"] = 86
+                JOBS[job_id]["message"] = "Blender 5.3 Cycles OptiX で統合 & スタジオ描画中..."
+                b_cmd = [
+                    blender_bin,
+                    "--background",
+                    "--factory-startup",
+                    "--python", str(BLENDER_V5_SCRIPT),
+                    "--",
+                    "--glb", str(final_glb_path),
+                    "--out-blend", str(blend_path),
+                    "--out-dir", str(out_dir),
+                    "--samples", str(int(cfg.get("render_samples", 64) or 64)),
+                    "--video-samples", str(int(cfg.get("video_samples", 32) or 32)),
+                    "--video-frames", str(int(cfg.get("video_frames", 60) or 60)),
+                    "--yaw-deg", str(float(cfg.get("yaw_deg", 0.0) or 0.0)),
+                    "--backend", "OPTIX",
+                ]
+                if cfg.get("render_video", False):
+                    b_cmd.append("--render-video")
+                b_proc = subprocess.Popen(
+                    b_cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    errors="replace",
+                )
+                assert b_proc.stdout is not None
+                for bline in b_proc.stdout:
+                    bclean = bline.rstrip()
+                    if bclean:
+                        log_tail.append(bclean)
+                b_rc = b_proc.wait()
+                if b_rc != 0:
+                    JOBS[job_id].update({
+                        "state": "error",
+                        "error": f"Blender V5 integration exited with code {b_rc}",
+                        "log_tail": list(log_tail),
+                    })
+                    return
+
+        files_map = {
+            p.name: f"/api/render_output/{job_id}/{p.name}"
+            for p in sorted(out_dir.iterdir())
+            if p.is_file()
+        }
+        res_payload: dict = {
+            "state": "done",
+            "progress": 100,
+            "message": f"3D生成完了 ({final_glb_path.name})",
+            "output_url": f"/api/render_output/{job_id}/{final_glb_path.name}",
+            "output_filename": final_glb_path.name,
+            "glb_url": f"/api/render_output/{job_id}/{final_glb_path.name}",
+            "files": files_map,
+            "log_tail": list(log_tail),
+        }
+        raw_glb = out_dir / "model_raw.glb"
+        if raw_glb.is_file():
+            res_payload["raw_glb_url"] = f"/api/render_output/{job_id}/{raw_glb.name}"
+        if blend_path.is_file():
+            res_payload["blend_url"] = f"/api/render_output/{job_id}/{blend_path.name}"
+        if turnaround_path.is_file():
+            res_payload["turnaround_url"] = f"/api/render_output/{job_id}/{turnaround_path.name}"
+        if video_path.is_file():
+            res_payload["video_url"] = f"/api/render_output/{job_id}/{video_path.name}"
+        JOBS[job_id].update(res_payload)
+    except Exception as exc:
+        JOBS[job_id].update({
+            "state": "error",
+            "error": str(exc),
+            "log_tail": list(log_tail),
+        })
+    finally:
+        shutil.rmtree(in_dir, ignore_errors=True)
+
+
+@app.post("/api/generate_3d_multiview")
+async def generate_3d_multiview(request: Request):
+    denied = verify_auth(request)
+    if denied:
+        return denied
+
+    hy3d_dir = find_hunyuan3d_dir()
+    if not hy3d_dir:
+        return JSONResponse(
+            {"error": "Hunyuan3D-2 not found on Colab L4. Enable INSTALL_HUNYUAN3D=True in Cell 1."},
+            status_code=503,
+        )
+
+    form = await request.form()
+    try:
+        cfg = json.loads(str(form.get("config", "{}") or "{}"))
+    except json.JSONDecodeError as exc:
+        return JSONResponse({"error": f"Invalid config JSON: {exc}"}, status_code=400)
+
+    job_id = f"hy3d_{uuid.uuid4().hex[:10]}"
+    job_dir = RENDER_ROOT / job_id
+    in_dir = job_dir / "in"
+    out_dir = job_dir / "out"
+    in_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    saved_inputs: dict[str, Path] = {}
+    for field_name in ("turnaround_sheet", "front", "left", "right", "back"):
+        item = form.get(field_name)
+        if item is not None and hasattr(item, "read"):
+            raw = await item.read()
+            if raw:
+                ext = Path(item.filename or f"{field_name}.png").suffix or ".png"
+                dst = in_dir / f"{field_name}{ext}"
+                dst.write_bytes(raw)
+                saved_inputs[field_name] = dst
+
+    if not saved_inputs:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        return JSONResponse(
+            {"error": "Provide 'turnaround_sheet' or at least one view image ('front')."},
+            status_code=400,
+        )
+
+    JOBS[job_id] = {"state": "running", "progress": 5, "message": "入力画像を Colab L4 で受信しました"}
+    threading.Thread(
+        target=run_hy3d_multiview_job,
+        args=(job_id, hy3d_dir, find_blender_bin(), in_dir, out_dir, saved_inputs, cfg),
+        daemon=True,
+    ).start()
+    return {"job_id": job_id}
 
 
 @app.post("/api/render_blend")

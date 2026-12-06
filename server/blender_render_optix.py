@@ -72,7 +72,7 @@ def configure_engine(scene: bpy.types.Scene, args: argparse.Namespace) -> None:
         return
 
     scene.render.engine = "CYCLES"
-    configure_cycles_device(scene, args.device)
+    selected_backend = configure_cycles_device(scene, args.device)
     scene.cycles.samples = max(1, args.samples)
     scene.cycles.use_adaptive_sampling = True
     scene.cycles.adaptive_threshold = 0.015
@@ -86,6 +86,8 @@ def configure_engine(scene: bpy.types.Scene, args: argparse.Namespace) -> None:
                 break
             except Exception:
                 continue
+        if hasattr(scene.cycles, "denoising_use_gpu"):
+            scene.cycles.denoising_use_gpu = selected_backend in ("OPTIX", "CUDA")
 
 
 def resolve_camera(scene: bpy.types.Scene, camera_name: str) -> None:
@@ -115,6 +117,8 @@ def main() -> None:
         scene.render.resolution_y = args.height
         scene.render.resolution_percentage = 100
 
+    if hasattr(scene.render.image_settings, "media_type"):
+        scene.render.image_settings.media_type = "IMAGE"
     scene.render.image_settings.file_format = args.file_format
     if args.file_format == "OPEN_EXR":
         scene.render.image_settings.color_depth = "32"

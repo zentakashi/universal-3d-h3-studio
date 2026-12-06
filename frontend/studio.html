@@ -91,7 +91,7 @@
     *, *::before, *::after { box-sizing: border-box; }
     html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; }
     body {
-      font-family: 'Google Sans', 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-family: 'Google Sans', 'Inter', 'Noto Sans JP', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'YuGothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       font-size: 11.7px;
       line-height: 1.5;
       background: var(--md-surface);
@@ -104,7 +104,7 @@
     }
 
     button, input, select, textarea { font-family: inherit; color: inherit; }
-    .hidden { display: none !important; }
+    .hidden, [hidden] { display: none !important; }
     .mono { font-family: 'Google Sans Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
     .icon { width: 15px; height: 15px; flex-shrink: 0; display: inline-block; }
     .icon-sm { width: 13px; height: 13px; flex-shrink: 0; display: inline-block; }
@@ -342,27 +342,80 @@
     /* Segmented Navigation Tabs */
     .m3-tabs {
       flex-shrink: 0;
-      display: grid; grid-template-columns: repeat(3, 1fr);
-      padding: 7px 9px;
-      gap: 6px;
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      padding: 7px 7px;
+      gap: 4px;
       background: var(--md-surface-container-low);
       border-bottom: 1px solid var(--md-outline-variant);
     }
     .m3-tab {
-      height: 35px; padding: 0 8px;
+      position: relative;
+      height: 35px; padding: 0 5px;
       border: 1px solid transparent; border-radius: var(--md-radius-pill);
       background: transparent;
       color: var(--md-on-surface-variant);
-      font-size: 11.25px; font-weight: 600;
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      font-size: 10.6px; font-weight: 600;
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
       cursor: pointer; white-space: nowrap;
       transition: background-color 180ms var(--md-ease), color 180ms var(--md-ease), border-color 180ms var(--md-ease);
     }
     .m3-tab:hover { background: var(--md-surface-container-high); color: var(--md-on-surface); }
-    .m3-tab.is-active {
+    .m3-tab.is-active,
+    .m3-tab[aria-selected="true"] {
       background: var(--md-accent-soft);
       color: var(--md-accent-text);
       border-color: color-mix(in srgb, var(--md-primary) 40%, transparent);
+    }
+    .m3-tab[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 10px 2px;
+      border-block-end: 2px solid var(--md-primary);
+    }
+    .upload-slot {
+      display: flex; align-items: center; gap: 9px;
+      padding: 8px 10px;
+      border-radius: var(--md-radius-md);
+      border: 1px dashed var(--md-outline-variant);
+      background: var(--md-surface-container);
+      cursor: pointer;
+      transition: border-color 150ms var(--md-ease), background-color 150ms var(--md-ease);
+    }
+    .upload-slot:hover { border-color: var(--md-primary); background: var(--md-surface-container-high); }
+    .upload-slot-thumb {
+      width: 44px; height: 44px; border-radius: var(--md-radius-sm);
+      object-fit: cover; flex-shrink: 0;
+      background: var(--md-surface-container-highest);
+      border: 1px solid var(--md-outline-variant);
+      display: flex; align-items: center; justify-content: center;
+      color: var(--md-on-surface-variant); font-size: 10px; font-weight: 700;
+    }
+    .upload-slot-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+    .upload-slot-title { font-size: 11px; font-weight: 600; color: var(--md-on-surface); }
+    .upload-slot-sub { font-size: 9.8px; color: var(--md-on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .m3-check-row {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 10.8px; color: var(--md-on-surface); cursor: pointer;
+    }
+    .m3-check-row input { accent-color: var(--md-primary); width: 14px; height: 14px; cursor: pointer; }
+    progress.m3-progress {
+      appearance: none;
+      border: 0 solid;
+      overflow: clip;
+      width: 100%; height: 6px;
+      border-radius: var(--md-radius-pill);
+      background: var(--md-surface-container-highest);
+    }
+    progress.m3-progress::-webkit-progress-bar { background: transparent; }
+    progress.m3-progress::-webkit-progress-value {
+      background: var(--md-primary);
+      border-radius: var(--md-radius-pill);
+      transition: inline-size 260ms var(--md-ease);
+    }
+    progress.m3-progress::-moz-progress-bar {
+      background: var(--md-primary);
+      border-radius: var(--md-radius-pill);
+      transition: inline-size 260ms var(--md-ease);
     }
     .m3-badge {
       min-width: 17px; height: 17px; padding: 0 5px;
@@ -701,19 +754,131 @@
 
     <!-- Right: Material 3 Workflow Inspector -->
     <aside class="m3-inspector">
-      <nav class="m3-tabs" role="tablist">
-        <button data-tab="stage" type="button" class="tab-btn m3-tab is-active" role="tab">1. ステージ</button>
-        <button data-tab="media" type="button" class="tab-btn m3-tab" role="tab">
-          <span>2. 参照素材</span>
+      <nav class="m3-tabs" role="tablist" aria-label="制作ワークフロー">
+        <button id="tabbtn-gen3d" data-tab="gen3d" type="button" class="tab-btn m3-tab" role="tab" aria-selected="false">0. 3D生成</button>
+        <button id="tabbtn-stage" data-tab="stage" type="button" class="tab-btn m3-tab is-active" role="tab" aria-selected="true">1. ステージ</button>
+        <button id="tabbtn-media" data-tab="media" type="button" class="tab-btn m3-tab" role="tab" aria-selected="false">
+          <span>2. 素材</span>
           <span id="media-count" class="m3-badge">0</span>
         </button>
-        <button data-tab="gen" type="button" class="tab-btn m3-tab" role="tab">3. H3 生成</button>
+        <button id="tabbtn-gen" data-tab="gen" type="button" class="tab-btn m3-tab" role="tab" aria-selected="false">3. H3動画</button>
       </nav>
 
       <div class="m3-body">
 
+        <!-- TAB 0: Hunyuan3D-2mv Turnaround to 3D + Blender 5.3 -->
+        <div id="tab-gen3d" class="tab-pane m3-pane hidden" role="tabpanel" aria-labelledby="tabbtn-gen3d">
+          <div class="m3-card">
+            <div class="m3-section-header">
+              <span class="m3-label" style="color:var(--md-on-surface)">Hunyuan3D-2mv × Blender 5.3</span>
+              <span class="m3-label mono">2D → GLB / BLEND</span>
+            </div>
+            <div class="m3-grid-2" id="hy3d-input-mode">
+              <button data-hy3dmode="sheet" type="button" class="hy3d-mode-btn m3-chip is-active">三面図1枚 (自動分割)</button>
+              <button data-hy3dmode="multi" type="button" class="hy3d-mode-btn m3-chip">個別画像 (正面/横/背)</button>
+            </div>
+
+            <div id="hy3d-sheet-wrap" class="m3-section">
+              <label class="upload-slot">
+                <img id="prev-hy3d-sheet" class="upload-slot-thumb" alt="" hidden />
+                <div id="ph-hy3d-sheet" class="upload-slot-thumb">3面図</div>
+                <div class="upload-slot-meta">
+                  <span class="upload-slot-title">三面図 / 単一キャラクター画像を選択</span>
+                  <span id="name-hy3d-sheet" class="upload-slot-sub">正面・左横・背面を自動で 1024px 切り出し</span>
+                </div>
+                <input id="inp-hy3d-sheet" type="file" accept="image/*" class="hidden" />
+              </label>
+            </div>
+
+            <div id="hy3d-multi-wrap" class="m3-section hidden">
+              <label class="upload-slot">
+                <img id="prev-hy3d-front" class="upload-slot-thumb" alt="" hidden />
+                <div id="ph-hy3d-front" class="upload-slot-thumb">正面</div>
+                <div class="upload-slot-meta">
+                  <span class="upload-slot-title">正面画像 (Front・必須)</span>
+                  <span id="name-hy3d-front" class="upload-slot-sub">未選択（単一画像のみでも生成可）</span>
+                </div>
+                <input id="inp-hy3d-front" type="file" accept="image/*" class="hidden" />
+              </label>
+              <label class="upload-slot">
+                <img id="prev-hy3d-left" class="upload-slot-thumb" alt="" hidden />
+                <div id="ph-hy3d-left" class="upload-slot-thumb">側面</div>
+                <div class="upload-slot-meta">
+                  <span class="upload-slot-title">側面画像 (Left / Right・任意)</span>
+                  <span id="name-hy3d-left" class="upload-slot-sub">未選択</span>
+                </div>
+                <input id="inp-hy3d-left" type="file" accept="image/*" class="hidden" />
+              </label>
+              <label class="upload-slot">
+                <img id="prev-hy3d-back" class="upload-slot-thumb" alt="" hidden />
+                <div id="ph-hy3d-back" class="upload-slot-thumb">背面</div>
+                <div class="upload-slot-meta">
+                  <span class="upload-slot-title">背面画像 (Back・任意)</span>
+                  <span id="name-hy3d-back" class="upload-slot-sub">未選択</span>
+                </div>
+                <input id="inp-hy3d-back" type="file" accept="image/*" class="hidden" />
+              </label>
+            </div>
+          </div>
+
+          <div class="m3-card">
+            <span class="m3-label" style="color:var(--md-on-surface)">生成・Blender 5.3 OptiX オプション</span>
+            <div class="m3-grid-3">
+              <label class="m3-field-group">
+                <span class="m3-label">側面向き</span>
+                <select id="sel-hy3d-side" class="m3-select">
+                  <option value="left" selected>左向き (left)</option>
+                  <option value="right">右向き (right)</option>
+                </select>
+              </label>
+              <label class="m3-field-group">
+                <span class="m3-label">密度 (Octree)</span>
+                <select id="sel-hy3d-octree" class="m3-select">
+                  <option value="256">256 (高速)</option>
+                  <option value="380" selected>380 (高精細)</option>
+                </select>
+              </label>
+              <label class="m3-field-group">
+                <span class="m3-label">ステップ</span>
+                <select id="sel-hy3d-steps" class="m3-select">
+                  <option value="25">25 (高速)</option>
+                  <option value="35" selected>35 (高品質)</option>
+                </select>
+              </label>
+            </div>
+            <label class="m3-check-row">
+              <input id="chk-hy3d-paint" type="checkbox" checked />
+              <span>Hunyuan3D-Paint で高解像度 PBR テクスチャを生成</span>
+            </label>
+            <label class="m3-check-row">
+              <input id="chk-hy3d-blender" type="checkbox" checked />
+              <span>Blender 5.3 OptiX 統合 (.blend + ターンアラウンドシート)</span>
+            </label>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <button id="btn-gen-3d" type="button" class="m3-btn m3-btn-filled m3-btn-lg">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/>
+                <path d="M12 12 4 7.5M12 12l8-4.5M12 12v9"/>
+              </svg>
+              <span>Hunyuan3D-2mv で 3D モデル生成</span>
+            </button>
+
+            <div id="hy3d-prog-box" class="m3-card hidden">
+              <div class="m3-section-header">
+                <label for="hy3d-prog-bar" id="hy3d-prog-msg" class="m3-label" role="status" aria-live="polite" style="color:var(--md-on-surface)">待機中...</label>
+                <span id="hy3d-prog-pct" class="m3-label mono">0%</span>
+              </div>
+              <progress id="hy3d-prog-bar" class="m3-progress" max="100" value="0"></progress>
+            </div>
+
+            <div id="hy3d-out-box" class="m3-card hidden"></div>
+          </div>
+        </div>
+
         <!-- TAB 1: Stage, Camera & Lighting -->
-        <div id="tab-stage" class="tab-pane m3-pane">
+        <div id="tab-stage" class="tab-pane m3-pane" role="tabpanel" aria-labelledby="tabbtn-stage">
           <div class="m3-section">
             <span class="m3-label">3D シーン / モデル</span>
             <div class="m3-grid-3" id="scene-presets">
@@ -781,7 +946,7 @@
         </div>
 
         <!-- TAB 2: Multi-Modal References -->
-        <div id="tab-media" class="tab-pane m3-pane hidden">
+        <div id="tab-media" class="tab-pane m3-pane hidden" role="tabpanel" aria-labelledby="tabbtn-media">
           <div class="m3-card">
             <div class="m3-section-header">
               <span class="m3-label" style="color:var(--md-on-surface)">参照画像 (&lt;Picture 1..9&gt;)</span>
@@ -825,7 +990,7 @@
         </div>
 
         <!-- TAB 3: MiniMax H3 Generation -->
-        <div id="tab-gen" class="tab-pane m3-pane hidden">
+        <div id="tab-gen" class="tab-pane m3-pane hidden" role="tabpanel" aria-labelledby="tabbtn-gen">
           <div class="m3-card">
             <div class="m3-section-header">
               <span class="m3-label" style="color:var(--md-on-surface)">Colab L4 接続</span>
@@ -1506,14 +1671,38 @@
     }
     renderMediaLists();
 
-    // Tabs
-    const tabBtns = document.querySelectorAll('.tab-btn');
-    const tabPanes = { stage: document.getElementById('tab-stage'), media: document.getElementById('tab-media'), gen: document.getElementById('tab-gen') };
+    // Tabs (with keyboard Left/Right navigation & URL ?tab= support)
+    const tabBtns = Array.from(document.querySelectorAll('.tab-btn'));
+    const tabPanes = {
+      gen3d: document.getElementById('tab-gen3d'),
+      stage: document.getElementById('tab-stage'),
+      media: document.getElementById('tab-media'),
+      gen: document.getElementById('tab-gen'),
+    };
     function switchTab(k) {
-      tabBtns.forEach(b => b.classList.toggle('is-active', b.dataset.tab === k));
-      Object.entries(tabPanes).forEach(([id, el]) => el.classList.toggle('hidden', id !== k));
+      if (!tabPanes[k]) k = 'stage';
+      tabBtns.forEach(b => {
+        const active = b.dataset.tab === k;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      Object.entries(tabPanes).forEach(([id, el]) => {
+        if (el) el.classList.toggle('hidden', id !== k);
+      });
     }
-    tabBtns.forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+    tabBtns.forEach((b, idx) => {
+      b.addEventListener('click', () => switchTab(b.dataset.tab));
+      b.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + tabBtns.length) % tabBtns.length;
+          tabBtns[next].focus();
+          switchTab(tabBtns[next].dataset.tab);
+        }
+      });
+    });
+    const initTabParam = new URLSearchParams(location.search).get('tab');
+    if (initTabParam && tabPanes[initTabParam]) switchTab(initTabParam);
     document.getElementById('backend-pill').addEventListener('click', () => switchTab('gen'));
     document.getElementById('spec-badge').addEventListener('click', () => switchTab('gen'));
 
@@ -1927,8 +2116,9 @@
         document.getElementById('backend-dot').className = 'm3-dot m3-dot-ok';
         document.getElementById('backend-label').textContent = `L4 接続済 (${d.gpu || 'GPU'})`;
         const parts = [d.gpu || 'GPU'];
-        if (d.blender_ready) parts.push('Blender OK');
-        parts.push(`ComfyUI ${d.comfy_ready ? 'OK' : '起動中/未構成'}`);
+        if (d.hunyuan3d_ready) parts.push('Hunyuan3D OK');
+        if (d.blender_ready) parts.push('Blender 5.3 OK');
+        parts.push(`ComfyUI ${d.comfy_ready ? 'OK' : '未構成/OFF'}`);
         document.getElementById('gpu-info').textContent = parts.join(' · ');
       } catch {
         backendOK = false;
@@ -2008,6 +2198,130 @@
       } catch (e) { pMsg.textContent = 'エラー: ' + e.message; }
     });
 
+    // =========================================================================
+    // 4b. Hunyuan3D-2mv 3D Generation + Auto-Load into Live Stage
+    // =========================================================================
+    let hy3dInputMode = 'sheet';
+    const hy3dFiles = { turnaround_sheet: null, front: null, left: null, back: null };
+
+    document.querySelectorAll('.hy3d-mode-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        hy3dInputMode = btn.dataset.hy3dmode;
+        document.querySelectorAll('.hy3d-mode-btn').forEach(b => b.classList.toggle('is-active', b === btn));
+        document.getElementById('hy3d-sheet-wrap').classList.toggle('hidden', hy3dInputMode !== 'sheet');
+        document.getElementById('hy3d-multi-wrap').classList.toggle('hidden', hy3dInputMode !== 'multi');
+      });
+    });
+
+    function bindHy3dPreview(inputId, key, imgId, phId, nameId) {
+      const inp = document.getElementById(inputId);
+      if (!inp) return;
+      inp.addEventListener('change', (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        hy3dFiles[key] = f;
+        document.getElementById(nameId).textContent = `${f.name} (${(f.size / 1024).toFixed(0)} KB)`;
+        const imgEl = document.getElementById(imgId);
+        const phEl = document.getElementById(phId);
+        imgEl.src = URL.createObjectURL(f);
+        imgEl.hidden = false;
+        phEl.classList.add('hidden');
+      });
+    }
+    bindHy3dPreview('inp-hy3d-sheet', 'turnaround_sheet', 'prev-hy3d-sheet', 'ph-hy3d-sheet', 'name-hy3d-sheet');
+    bindHy3dPreview('inp-hy3d-front', 'front', 'prev-hy3d-front', 'ph-hy3d-front', 'name-hy3d-front');
+    bindHy3dPreview('inp-hy3d-left', 'left', 'prev-hy3d-left', 'ph-hy3d-left', 'name-hy3d-left');
+    bindHy3dPreview('inp-hy3d-back', 'back', 'prev-hy3d-back', 'ph-hy3d-back', 'name-hy3d-back');
+
+    document.getElementById('btn-gen-3d').addEventListener('click', async () => {
+      const pBox = document.getElementById('hy3d-prog-box');
+      const pMsg = document.getElementById('hy3d-prog-msg');
+      const pPct = document.getElementById('hy3d-prog-pct');
+      const pBar = document.getElementById('hy3d-prog-bar');
+      const oBox = document.getElementById('hy3d-out-box');
+
+      if (!backendOK) {
+        pBox.classList.remove('hidden');
+        pMsg.textContent = 'Colab L4 未接続です。「3. H3動画」タブまたは Colab 起動リンクから接続してください。';
+        pPct.textContent = '--'; pBar.value = 0;
+        return;
+      }
+
+      const fd = new FormData();
+      if (hy3dInputMode === 'sheet') {
+        if (!hy3dFiles.turnaround_sheet) { showToast('三面図または画像を選択してください'); return; }
+        fd.append('turnaround_sheet', hy3dFiles.turnaround_sheet, hy3dFiles.turnaround_sheet.name);
+      } else {
+        if (!hy3dFiles.front) { showToast('正面画像 (Front) を選択してください'); return; }
+        fd.append('front', hy3dFiles.front, hy3dFiles.front.name);
+        if (hy3dFiles.left) fd.append('left', hy3dFiles.left, hy3dFiles.left.name);
+        if (hy3dFiles.back) fd.append('back', hy3dFiles.back, hy3dFiles.back.name);
+      }
+
+      const cfg = {
+        side_view_key: document.getElementById('sel-hy3d-side').value,
+        octree_resolution: Number(document.getElementById('sel-hy3d-octree').value),
+        steps: Number(document.getElementById('sel-hy3d-steps').value),
+        paint_textures: document.getElementById('chk-hy3d-paint').checked,
+        integrate_blender: document.getElementById('chk-hy3d-blender').checked,
+        render_samples: 64,
+        render_video: false,
+      };
+      fd.append('config', JSON.stringify(cfg));
+
+      try {
+        pBox.classList.remove('hidden'); oBox.classList.add('hidden');
+        pMsg.textContent = '画像を Colab L4 へ送信中...'; pPct.textContent = '10%'; pBar.value = 10;
+
+        const res = await fetch(`${backendBase}/api/generate_3d_multiview`, {
+          method: 'POST', headers: authHeaders(), body: fd,
+        });
+        if (!res.ok) throw new Error(await res.text());
+        const job = await res.json();
+
+        while (true) {
+          await new Promise(r => setTimeout(r, 3000));
+          const stRes = await fetch(`${backendBase}/api/status/${job.job_id}`, { headers: authHeaders() });
+          if (!stRes.ok) throw new Error(await stRes.text());
+          const st = await stRes.json();
+          const pct = Number(st.progress || 30);
+          pMsg.textContent = st.message || 'Hunyuan3D 推論中...';
+          pPct.textContent = `${pct}%`; pBar.value = pct;
+
+          if (st.state === 'done') {
+            const glbSrc = withToken(st.glb_url || st.output_url);
+            const glbResp = await fetch(glbSrc);
+            if (glbResp.ok) {
+              parseGLB(await glbResp.arrayBuffer());
+              document.getElementById('scene-badge').textContent = `3D: ${st.output_filename || 'Hunyuan3D.glb'}`;
+              showToast('生成した 3D モデルをステージへ自動ロードしました');
+            }
+            const sheetHtml = st.turnaround_url
+              ? `<img src="${withToken(st.turnaround_url)}" alt="Blender 5.3 Turnaround" style="width:100%; border-radius:6px; border:1px solid var(--md-outline-variant);" />`
+              : '';
+            const blendBtn = st.blend_url
+              ? `<a href="${withToken(st.blend_url)}" download class="m3-btn m3-btn-outlined m3-btn-sm" style="text-decoration:none;">.blend 保存</a>`
+              : '';
+            oBox.classList.remove('hidden');
+            oBox.innerHTML = `
+              <div style="font-size:10.8px; font-weight:700; color:var(--md-primary);">3D 生成・ステージ読込完了</div>
+              ${sheetHtml}
+              <div class="m3-grid-2">
+                <a href="${glbSrc}" download class="m3-btn m3-btn-tonal m3-btn-sm" style="text-decoration:none;">.glb 保存</a>
+                ${blendBtn}
+              </div>
+              <button id="btn-go-stage" type="button" class="m3-btn m3-btn-filled m3-btn-sm">1. ステージでカメラ演出へ進む</button>
+            `;
+            document.getElementById('btn-go-stage').addEventListener('click', () => switchTab('stage'));
+            break;
+          }
+          if (st.state === 'error') throw new Error(st.error || '3D生成エラー');
+        }
+      } catch (e) {
+        pMsg.textContent = 'エラー: ' + e.message;
+      }
+    });
+
     document.getElementById('btn-shutdown').addEventListener('click', async () => {
       if (!backendOK) { showToast('現在 Colab L4 サーバー未接続です'); return; }
       if (!confirm('Google Colab の L4 GPU ランタイムを切断・削除しますか？')) return;
@@ -2064,7 +2378,7 @@
       lastT = now;
     }
     if (!isManual) requestAnimationFrame(loop);
-    window.__UNIVERSAL_STUDIO__ = { renderFrame, loadPresetScene, showCamPreview, hideCamPreview, CAM_CATALOG };
+    window.__UNIVERSAL_STUDIO__ = { renderFrame, loadPresetScene, showCamPreview, hideCamPreview, switchTab, CAM_CATALOG };
   })();
   </script>
 </body>

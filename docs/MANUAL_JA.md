@@ -1,34 +1,50 @@
-# Universal 3D × MiniMax H3 & Blender Cycles Studio — 初心者向け完全マニュアル
+# Universal 3D × Hunyuan3D-2mv × Blender 5.3 & MiniMax H3 Studio — 初心者向け完全マニュアル
 
-このアプリは、**好きな 3D モデル（`.glb` / `.obj`）や手元の画像・動画・音声**をもとに、Google Colab の高性能 GPU（NVIDIA L4）を使って **音声付き HD 動画（MiniMax H3）** や **高品質 3D レンダリング（Blender Cycles OptiX）** を作れるオールインワン・スタジオです。
+このアプリは、**2D 三面図 / 単一画像からの 3D 自動生成（Hunyuan3D-2mv + Paint）**、**Blender 5.3.0 Cycles OptiX 高画質レンダリング**、および **音声付き HD AI 動画（MiniMax H3）** を Google Colab L4 GPU（24GB VRAM）上で一気通貫統合したオールインワン・スタジオです。
 
 > [!TIP]
-> 難しい設定は不要です。まずはインストール不要の「**ローカルモード**」で 3D 画面を触ってみて、気に入った構図ができたら「**Colab L4 モード**」に繋いで AI 動画や高画質 CG を書き出す、という 2 段階で安心して始められます。
+> 難しい設定は不要です。まずはインストール不要の「**ローカルモード**」で 3D 画面を触ってみて、準備ができたら「**Colab L4 モード**」へ接続し、**2D三面図 → `.glb` 自動生成 → ステージ演出 → 音声付き動画化**（またはローカル MCP 経由の全自動 3D/CG 生成）を実行できます。
 
 ---
 
-## 全体の流れ（5 ステップ）
+## システム全体構成（インフォグラフィック）
+
+![システム概要インフォグラフィック](images/system_overview_infographic.png)
+
+### 全体の流れ（6 ステップ）
 
 ```mermaid
 flowchart LR
-    S1["1. ステージ設定 (3Dモデル・カメラ・照明)"] --> S2["2. 参照素材を作る (静止画・5秒録画)"]
+    S0["0. 3D生成 (三面図→Hunyuan3D-2mv)"] --> S1["1. ステージ設定 (GLB自動読込・18種カメラ)"]
+    S1 --> S2["2. 参照素材を作る (静止画・5秒録画)"]
     S2 --> S3["3. 出力設定 (比率・720p/1080p・FPS)"]
-    S3 --> S4["4. Colab L4 で生成 / 描画して保存"]
+    S3 --> S4["4. Colab L4 で動画 / Blender OptiX 描画"]
     S4 --> S5["5. L4 ランタイムを終了 (課金停止)"]
 ```
+
+### 選べる 3 つの実践ワークフロー早見表
+
+| ルート | 概要 | おすすめ用途 | Colab L4 起動フラグ（Cell 1） |
+|---|---|---|---|
+| **ルート A（Web UI 完結）** | 「`0. 3D生成`」で三面図送信 → ステージへ `.glb` 自動読込 → 18種カメラ録画 → 「`3. H3動画`」で音声付き動画化 | ブラウザ操作だけでキャラ/商品を動画化したい | `INSTALL_BLENDER=True`, `INSTALL_HUNYUAN3D=True`, `INSTALL_COMFYUI=True` |
+| **ルート B（ローカル AI × MCP 全自動）** | Antigravity / Cursor から `generate_3d_from_turnaround_on_colab` → Blender 5.3 で髪/目/リグ合成 → `pack_and_render_active_blender_scene` | 本番 CG 静止画・ターンテーブル・V4/V5 ハイブリッド制作 | `INSTALL_BLENDER=True`, `INSTALL_HUNYUAN3D=True`, `INSTALL_COMFYUI=False`（約3〜5分高速起動） |
+| **ルート C（Blender OptiX 単体）** | ローカル `.blend` を L4 OptiX に投げて爆速描画 | 手持ち Blender 5.3 シーンのレンダリング高速化 | `INSTALL_BLENDER=True`, `INSTALL_HUNYUAN3D=False`, `INSTALL_COMFYUI=False`（最速 約1〜2分） |
 
 ### 「ローカルモード」と「Colab L4 モード」の違い
 
 | モード | できること | 必要な環境 | コスト・消費 |
 |---|---|---|---|
-| **ローカルモード** | 3D 読込・視点移動・キーフレーム作成・参照画像キャプチャ・5秒録画・設定 JSON 保存 | ブラウザだけ（今すぐ試せる） | **完全無料**（PC ブラウザ内で完結） |
-| **Colab L4 モード** | 上記すべて ＋ **MiniMax H3 AI 動画＆音声生成** ＋ **Blender Cycles OptiX 高画質描画** | Google Colab（L4 GPU ランタイム） | Colab コンピュートユニットを消費（※作業後に必ず終了） |
+| **ローカルモード** | `.glb`/`.obj` 読込・視点移動・キーフレーム作成・参照画像キャプチャ・5秒録画・設定 JSON 保存 | ブラウザだけ（今すぐ試せる） | **完全無料**（PC ブラウザ内で完結） |
+| **Colab L4 モード** | 上記すべて ＋ **Hunyuan3D-2mv 3D生成** ＋ **Blender 5.3 Cycles OptiX 高画質描画** ＋ **MiniMax H3 AI 動画＆音声生成** | Google Colab（L4 GPU ランタイム） | Colab コンピュートユニットを消費（※作業後に必ず終了） |
 
 ---
 
 ## UI 目視チェックギャラリー（最新バージョン）
 
-実際の画面 5 パターン（ダーク/ライトテーマ・全 3 タブ・アスペクト比ガイド）です。
+実際の画面（新設 `0. 3D生成` タブを含むダーク/ライトテーマ・全 4 タブ・アスペクト比ガイド）です。
+
+### 0. 三面図からの 3D 自動生成タブ（ダークテーマ・`0. 3D生成`）
+![3D生成タブ Hunyuan3D-2mv](images/ui_check_00_3d_gen_dark.png)
 
 ### 1. 初期画面（ダークテーマ・1. ステージタブ・16:9 ビューファインダー）
 ![初期画面 ダークテーマ 16:9](images/ui_check_01_stage_dark.png)
@@ -60,6 +76,23 @@ flowchart LR
 | **左・3D ステージ** | **オレンジの枠線（ビューファインダー）** | 選択した画面比率に合わせて表示される「切り抜き範囲」のガイド枠 |
 | **左・3D ステージ** | **下部フローティングドック** | 左側＝再生/一時停止＆タイムライン、右側＝`KF追加`・`参照画像`・`5秒録画` |
 | **右・操作パネル** | **1. ステージ / 2. 参照素材 / 3. H3 生成** | 左から順に進めるだけで動画が完成する 3 ステップの作業タブ |
+
+---
+
+## STEP 0（新規）：三面図・画像から 3D モデルを自動生成する（0. 3D生成）
+
+手元に 3D ファイルがない場合でも、キャラクターの三面図（または正面写真 1 枚）があれば **Hunyuan3D-2mv + Paint** を使って Colab L4 上で `.glb` と Blender 5.3 シーンを自動生成できます。
+
+![STEP 0: 0. 3D生成タブ](images/ui_check_00_3d_gen_dark.png)
+
+1. **Colab L4 へ接続しておく**（後述 STEP 3 参照）。
+2. 右パネルの **`0. 3D生成`** タブを開き、入力方式を選びます：
+   - **`三面図1枚 (自動分割)`**（推奨）：正面・左側面・背面が並んだ 1 枚の画像を選択すると、サーバー側で白いスニーカーの欠けを防ぎつつ自動で 3 枚（`1024px RGBA`）に切り出して生成します。
+   - **`個別画像 (正面/横/背)`**：別々に用意した画像を指定したい場合に使います（正面画像 1 枚のみでも単一視点生成に自動切替されます）。
+3. **オプションを確認する**：
+   - `側面向き`：三面図の中央人物が左向きなら **`left`**、右向きなら **`right`**。
+   - `Blender 5.3 OptiX 統合` にチェックを入れておくと、生成した `.glb` を高さ `1.26m` に正規化・AgX ライティングした **`scene_v5.blend`** と 6 視点統合画像 **`turnaround_sheet.png`** も同時に作成します。
+4. **`Hunyuan3D-2mv で 3D モデル生成`** をクリックすると、プログレスバー完了後に **左側の 3D ステージへ生成済み `.glb` が自動ロード** され、`.glb` / `.blend` のダウンロードと **`1. ステージでカメラ演出へ進む`** ボタンが表示されます。
 
 ---
 
@@ -119,17 +152,17 @@ AI による実写・アニメ調の動画生成を行うには、Google Colab �
 2. **ランタイムを「L4 GPU」に設定する**
    - Colab メニューの **「ランタイム」→「ランタイムのタイプを変更」→「L4 GPU」→「保存」** をクリックします。
 3. **Cell 1 → Cell 2 → Cell 3 を上から順に実行する**
-   - **Cell 1**：GitHub から最新コードを自動取得し、Blender 4.2 LTS と ComfyUI をセットアップします（約 1〜2 分）。
-   - **Cell 2**：MiniMax H3 の AI モデル群を自動ダウンロードします（初回約 3〜6 分）。
-   - **Cell 3**：サーバーを起動し、最後に **`▶ Universal 3D × MiniMax H3 Studio を開く`** リンクと **MCP 接続情報（`COLAB_STUDIO_URL` / `COLAB_STUDIO_TOKEN`）** を表示します。
+   - **Cell 1**：GitHub から最新コードを自動取得し、**Blender 5.3.0**・**Hunyuan3D-2mv + Paint**（`INSTALL_HUNYUAN3D=True` 時）・**ComfyUI**（`INSTALL_COMFYUI=True` 時）をセットアップします。
+   - **Cell 2**：MiniMax H3 の AI モデル群を自動ダウンロードします（`INSTALL_COMFYUI=False` の場合は自動スキップ）。
+   - **Cell 3**：`studio_server.py` を起動し、最後に **`▶ Universal 3D × MiniMax H3 Studio を開く`** リンクと **MCP 接続情報（`COLAB_STUDIO_URL` / `COLAB_STUDIO_TOKEN`）** を表示します。
 4. **スタジオを開く**
    - 出力欄の **`▶ Universal 3D × MiniMax H3 Studio を開く`** リンクをクリックすると、URL・トークン入力不要で自動接続された状態の Studio が開きます（右上が緑色の **`L4 接続済`** になります）。
 
 ---
 
-## STEP 4：MiniMax H3 で動画＋音声を生成する（3. H3 生成）
+## STEP 4：MiniMax H3 で動画＋音声を生成する（3. H3動画）
 
-Colab L4 と接続できたら、右側の **「3. H3 生成」** タブから動画を生成します。
+Colab L4 と接続できたら、右側の **「3. H3動画」** タブから動画を生成します。
 
 ![STEP 4: 9:16・1080p・60fps 設定時の H3 生成タブ](images/ui_check_04_h3_gen_9_16_dark.png)
 
@@ -159,32 +192,38 @@ Colab L4 と接続できたら、右側の **「3. H3 生成」** タブから�
 
 ---
 
-## STEP 5（応用）：ローカルの Blender を MCP 接続して Colab L4 に描画を任せる
+## STEP 5（応用）：ローカル AI × Blender MCP で三面図 3D 生成＆Cycles OptiX 遠隔描画
 
-手元の PC で Blender を編集しながら、重い Cycles パストレーシング（OptiX）だけを Colab L4 に任せるハイブリッド連携も可能です。
+手元の AI クライアント（Antigravity / Cursor / Claude Desktop）とローカル Blender 5.3 を MCP 接続し、**三面図からの 3D 生成〜Blender 5.3 統合〜Cycles OptiX 遠隔レンダリング〜L4 自動終了**までをすべて対話・自動実行できます。
 
 ```mermaid
 sequenceDiagram
-    participant User as "ローカル Blender (ポート 9876)"
+    participant AI as "ローカル AI / Blender 5.3 (9876)"
     participant MCP as "blender-colab-l4 (MCP)"
-    participant Colab as "Colab L4 (Cycles OptiX)"
+    participant Colab as "Colab L4 (GPU_LOCK 排他制御)"
 
-    User->>MCP: 現在のシーンを自動パック＆保存 (.blend)
-    MCP->>Colab: .blend + Bearer Token を送信
-    Colab->>Colab: Blender 4.2 Cycles OptiX でレンダリング
-    Colab-->>MCP: 完成 PNG / EXR / MP4 をローカルへ返却
-    MCP->>Colab: shutdown_after_render=true でランタイム終了
+    AI->>MCP: generate_3d_from_turnaround_on_colab(turnaround_sheet=...)
+    MCP->>Colab: 三面図を送信 (/api/generate_3d_multiview)
+    Colab->>Colab: ComfyUI /free → Hunyuan3D-2mv + Paint → Blender 5.3 OptiX
+    Colab-->>MCP: model_textured.glb + scene_v5.blend + turnaround_sheet.png 返却
+    AI->>MCP: pack_and_render_active_blender_scene(samples=128, shutdown_after_render=True)
+    Colab-->>MCP: 最終 PNG / EXR / MP4 をローカルへ返却後に runtime.unassign()
 ```
 
-1. **Colab 側を高速起動する（Blender 専用モード）**
-   - Colab の Cell 1 で `INSTALL_COMFYUI = False` にすると、MiniMax H3 モデル（約 40GB）をダウンロードせず **約 1〜2 分** で Blender 4.2 LTS レンダーサーバーが起動します。
+1. **Colab 側を起動する（用途に応じてフラグ切替）**
+   - **3D 生成＋Blender 5.3 統合のみ**なら Cell 1 で `INSTALL_HUNYUAN3D = True`, `INSTALL_COMFYUI = False`（MiniMax H3 約 40GB をスキップ）。
+   - **Blender 5.3 描画専用**なら Cell 1 で `INSTALL_HUNYUAN3D = False`, `INSTALL_COMFYUI = False`（**約 1〜2 分**で起動）。
 2. **ローカルの Blender にブリッジを用意する**
-   - すでに `blender-mcp` をお使いの場合はそのまま利用できます。
+   - `ahujasid/blender-mcp` を導入済みの場合はそのまま利用できます。
    - 未導入の場合は Blender の「編集 → プリファレンス → アドオン → ディスクからインストール」で `mcp/blender_colab_addon.py` を有効化し、3D ビュー右パネル（`N` キー）の **`Colab L4 → Start MCP Bridge (9876)`** を押します。
 3. **AI クライアントへ MCP を登録する**
-   - `mcp/mcp_config.example.json` を参考に `mcp/blender_colab_mcp.py` を登録します（追加の `pip install` は不要です）。
-4. **AI に指示してレンダリングする**
-   - Colab Cell 3 に表示された URL と Token を `configure_colab_server` でセットしたあと、`pack_and_render_active_blender_scene(mode="still", samples=128, shutdown_after_render=True)` を呼ぶだけで描画〜保存〜L4 終了まで全自動で行われます。
+   - `mcp/mcp_config.example.json` を参考に `mcp/blender_colab_mcp.py` を登録します（Python 標準ライブラリのみで動作し、`pip install` 不要）。
+4. **実際の MCP 呼び出しフロー（AI エージェントへの指示順）**
+   1. 接続設定：`configure_colab_server(url="https://xxxx.trycloudflare.com", token="COLAB_STUDIO_TOKEN")`
+   2. 三面図から 3D＋Blender シーン生成：
+      `generate_3d_from_turnaround_on_colab(turnaround_sheet="/path/to/reference_sheet.jpg", integrate_blender=True, render_samples=64)`
+   3. ローカル Blender で仕上げ（髪 Hair Curves・目・リグ追加や微調整）後、本描画＋自動停止：
+      `pack_and_render_active_blender_scene(mode="still", samples=128, device="OPTIX", shutdown_after_render=True)`
 
 ---
 
@@ -192,7 +231,7 @@ sequenceDiagram
 
 > [!WARNING]
 > Google Colab の L4 GPU は起動している間コンピュートユニットを消費します。完成ファイルのダウンロードが終わったら、以下のいずれかの方法で **必ずランタイムを切断・削除** してください。
-> 1. Web UI タブ「3. H3 生成」の一番下にある赤い **「L4 ランタイム終了」** ボタンを押す
+> 1. Web UI タブ「3. H3動画」の一番下にある赤い **「L4 ランタイム終了」** ボタンを押す
 > 2. Blender MCP から `shutdown_after_render=True` または `shutdown_colab_l4_runtime()` を実行する
 > 3. Colab ノートブックの **Cell 4（`runtime.unassign()`）** を実行する
 
@@ -202,8 +241,7 @@ sequenceDiagram
 
 | 症状 | 原因と解決方法 |
 |---|---|
-| **右上がずっと「ローカルモード（黄色）」のまま** | ローカルファイル直接表示中は AI サーバー未接続です。Colab Cell 3 で発行されたリンクから開くか、タブ「3. H3 生成」の URL と `API Token` 欄へ Cell 3 の値を入力して「接続」を押してください。 |
+| **右上がずっと「ローカルモード（黄色）」のまま** | ローカルファイル直接表示中は AI サーバー未接続です。Colab Cell 3 で発行されたリンクから開くか、タブ「3. H3動画」の URL と `API Token` 欄へ Cell 3 の値を入力して「接続」を押してください。 |
 | **`HTTP 401 Unauthorized` が出る** | トンネル経由の不正アクセス防止ロックが働いています。Colab Cell 3 に表示された `COLAB_STUDIO_TOKEN` を UI の `API Token` 欄または MCP 設定へ正しく入力してください。 |
-| **手元の `.glb` / `.obj` の向きや色が想定と違う** | Web UI 上の簡易シェーダー表示と最終レンダリングでは表現が異なります。外観を重視する場合は 3D ソフトからテクスチャ込みで `.blend` を書き出し、STEP 5 の Cycles OptiX レンダリングをご利用ください。 |
-| **`5秒録画` ボタンが反応しない** | ご利用のブラウザが `canvas.captureStream` または `MediaRecorder` に非対応の環境（一部モバイル制限等）である可能性があります。PC 版 Chrome / Edge の利用を推奨します。 |
-| **Colab の起動を速くしたい** | Blender レンダリングだけを使うときは、Colab ノートブック Cell 1 の `INSTALL_COMFYUI = True` を `False` に書き換えて実行してください。 |
+| **白いスニーカーや明るい背景が透過で抜けてしまう** | 本システムの `hunyuan3d_runner.py` は外縁フラッドフィル＋2D 背景推定を採用しており白い靴を保護します。もし一部欠ける場合は `三面図1枚` ではなく透過済み PNG を `個別画像` モードで指定してください。 |
+| **Colab の起動を速くしたい** | 3D 生成＋Blender のみ時は Cell 1 の `INSTALL_COMFYUI = False`、Blender 描画専用時は `INSTALL_HUNYUAN3D = False` & `INSTALL_COMFYUI = False` にしてください。 |
