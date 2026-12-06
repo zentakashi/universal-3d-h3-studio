@@ -153,8 +153,14 @@
       transition: background-color 160ms var(--md-ease), border-color 160ms var(--md-ease), box-shadow 160ms var(--md-ease), transform 120ms var(--md-ease);
     }
     .m3-btn:active { transform: scale(0.98); }
+    .m3-btn:disabled { opacity: 0.55; cursor: not-allowed; pointer-events: none; }
     .m3-btn-sm { height: 30px; padding: 0 11px; font-size: 10.8px; }
     .m3-btn-lg { height: 42px; padding: 0 18px; font-size: 11.7px; width: 100%; }
+    .m3-snackbar.is-error {
+      background: var(--md-error-container);
+      border-color: var(--md-error);
+      color: var(--md-on-surface);
+    }
 
     .m3-btn-filled {
       background: var(--md-primary); color: var(--md-on-primary);
@@ -632,7 +638,12 @@
     .cam-pop-desc { font-size: 10.5px; color: var(--md-on-surface-variant); line-height: 1.48; margin: 0; }
     .cam-pop-use { font-size: 10px; color: var(--md-accent-text); font-weight: 600; margin-top: 2px; }
 
-    /* Responsive Adaptation */
+    /* Responsive Adaptation & Motion Preferences */
+    @media (prefers-reduced-motion: reduce) {
+      .m3-btn:active { transform: none; }
+      .cam-pop { transform: none; transition: opacity 120ms linear; }
+      .m3-progress-fill { transition: none; }
+    }
     @media (max-width: 960px) {
       .m3-workspace { flex-direction: column; padding: 10px; gap: 10px; }
       #drop-zone { min-height: 40vh; }
@@ -730,6 +741,13 @@
         </div>
 
         <div class="m3-dock">
+          <button id="btn-reset-view" type="button" class="m3-dock-btn" title="カメラ視点を初期位置へリセット">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+              <path d="M3 3v5h5"/>
+            </svg>
+            <span>視点リセット</span>
+          </button>
           <button id="btn-add-kf-quick" type="button" class="m3-dock-btn">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
             <span>KF追加</span>
@@ -880,7 +898,10 @@
             <div id="hy3d-prog-box" class="m3-card hidden">
               <div class="m3-section-header">
                 <label for="hy3d-prog-bar" id="hy3d-prog-msg" class="m3-label" role="status" aria-live="polite" style="color:var(--md-on-surface)">待機中...</label>
-                <span id="hy3d-prog-pct" class="m3-label mono">0%</span>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <span id="hy3d-prog-pct" class="m3-label mono">0%</span>
+                  <button id="hy3d-cancel-btn" type="button" class="m3-link-btn" style="color:var(--md-error);">キャンセル</button>
+                </div>
               </div>
               <progress id="hy3d-prog-bar" class="m3-progress" max="100" value="0"></progress>
             </div>
@@ -928,7 +949,10 @@
               <div id="forma-prog-box" class="m3-card hidden">
                 <div class="m3-section-header">
                   <label for="forma-prog-bar" id="forma-prog-msg" class="m3-label" role="status" aria-live="polite" style="color:var(--md-on-surface)">待機中...</label>
-                  <span id="forma-prog-pct" class="m3-label mono">0%</span>
+                  <div style="display:flex; align-items:center; gap:6px;">
+                    <span id="forma-prog-pct" class="m3-label mono">0%</span>
+                    <button id="forma-cancel-btn" type="button" class="m3-link-btn" style="color:var(--md-error);">キャンセル</button>
+                  </div>
                 </div>
                 <progress id="forma-prog-bar" class="m3-progress" max="100" value="0"></progress>
               </div>
@@ -1149,8 +1173,11 @@
 
             <div id="prog-box" class="m3-card hidden">
               <div class="m3-section-header">
-                <span id="prog-msg" class="m3-label" style="color:var(--md-on-surface)">待機中...</span>
-                <span id="prog-pct" class="m3-label mono">0%</span>
+                <span id="prog-msg" class="m3-label" role="status" aria-live="polite" style="color:var(--md-on-surface)">待機中...</span>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <span id="prog-pct" class="m3-label mono">0%</span>
+                  <button id="gen-cancel-btn" type="button" class="m3-link-btn" style="color:var(--md-error);">キャンセル</button>
+                </div>
               </div>
               <div class="m3-progress-track">
                 <div id="prog-bar" class="m3-progress-fill" style="width:0%"></div>
@@ -1187,12 +1214,40 @@
 
   <script>
   (() => {
+    const escHtml = (s) => String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+    const safeHref = (u) => {
+      const s = String(u || '').trim();
+      if (!s) return '#';
+      if (s.startsWith('/') || s.startsWith('blob:')) return s;
+      try {
+        const p = new URL(s, location.href);
+        return (p.protocol === 'https:' || p.protocol === 'http:' || p.protocol === 'blob:') ? p.href : '#';
+      } catch {
+        return '#';
+      }
+    };
+
+    const revokeMediaItem = (item) => {
+      if (item && typeof item.url === 'string' && item.url.startsWith('blob:')) {
+        URL.revokeObjectURL(item.url);
+      }
+    };
+
     // =========================================================================
     // 1. Minimal Math & Universal WebGL2 PBR-lite Renderer (.glb / .obj + Presets)
     // =========================================================================
     const canvas = document.getElementById('glcanvas');
     const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
     if (!gl) { canvas.parentElement.innerHTML = '<div class="p-6 text-white">WebGL2 非対応</div>'; return; }
+    let glContextLost = false;
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); glContextLost = true; });
+    canvas.addEventListener('webglcontextrestored', () => { glContextLost = false; });
 
     const M4 = {
       mul(a,b){ const o=new Float32Array(16); for(let c=0;c<4;c++) for(let r=0;r<4;r++) o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3]; return o; },
@@ -1258,40 +1313,46 @@
       sky: gl.getUniformLocation(prog, 'uSkyCol'),
     };
 
-    // Mesh buffer builder
-    let sceneVAO = null, sceneVerts = 0, sceneRadius = 10, sceneCenter = [0, 2.5, 0];
+    // Mesh buffer builder (tracks & disposes GPU VBOs to avoid VRAM leaks)
+    let sceneVAO = null, sceneVBOs = [], sceneVerts = 0, sceneRadius = 10, sceneCenter = [0, 2.5, 0];
 
     function uploadMesh(positions, normals, colors) {
-      if (sceneVAO) gl.deleteVertexArray(sceneVAO);
+      if (sceneVAO) { gl.deleteVertexArray(sceneVAO); sceneVAO = null; }
+      for (const b of sceneVBOs) gl.deleteBuffer(b);
+      sceneVBOs = [];
       // Compute bounding box & auto-normalize to radius ~8 sitting on y=0
       let minX=1e9,minY=1e9,minZ=1e9,maxX=-1e9,maxY=-1e9,maxZ=-1e9;
       for (let i=0;i<positions.length;i+=3) {
-        minX=Math.min(minX,positions[i]); maxX=Math.max(maxX,positions[i]);
-        minY=Math.min(minY,positions[i+1]); maxY=Math.max(maxY,positions[i+1]);
-        minZ=Math.min(minZ,positions[i+2]); maxZ=Math.max(maxZ,positions[i+2]);
+        const px=positions[i], py=positions[i+1], pz=positions[i+2];
+        if (px < minX) minX = px; if (px > maxX) maxX = px;
+        if (py < minY) minY = py; if (py > maxY) maxY = py;
+        if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
       }
       const cx=(minX+maxX)/2, cz=(minZ+maxZ)/2, span=Math.max(maxX-minX, maxY-minY, maxZ-minZ, 0.001);
       const scale = 12.0 / span;
-      const normP = new Float32Array(positions.length);
-      for (let i=0;i<positions.length;i+=3) {
-        normP[i]   = (positions[i] - cx) * scale;
-        normP[i+1] = (positions[i+1] - minY) * scale;
-        normP[i+2] = (positions[i+2] - cz) * scale;
-      }
-      // Add studio floor plane
+      // Add studio floor plane directly into combined Float32Array (avoids extra normP intermediate array)
       const floorSize = 48, fy = -0.02;
       const fp = [-floorSize,fy,-floorSize, floorSize,fy,-floorSize, floorSize,fy,floorSize, -floorSize,fy,-floorSize, floorSize,fy,floorSize, -floorSize,fy,floorSize];
       const fn = [0,1,0, 0,1,0, 0,1,0, 0,1,0, 0,1,0, 0,1,0];
       const fc = [0.08,0.1,0.14, 0.08,0.1,0.14, 0.08,0.1,0.14, 0.08,0.1,0.14, 0.08,0.1,0.14, 0.08,0.1,0.14];
 
-      const allP = new Float32Array(normP.length + fp.length); allP.set(normP); allP.set(fp, normP.length);
+      const nLen = positions.length;
+      const allP = new Float32Array(nLen + fp.length);
+      for (let i=0;i<nLen;i+=3) {
+        allP[i]   = (positions[i] - cx) * scale;
+        allP[i+1] = (positions[i+1] - minY) * scale;
+        allP[i+2] = (positions[i+2] - cz) * scale;
+      }
+      allP.set(fp, nLen);
       const allN = new Float32Array(normals.length + fn.length); allN.set(normals); allN.set(fn, normals.length);
       const allC = new Float32Array(colors.length + fc.length); allC.set(colors); allC.set(fc, colors.length);
 
       sceneVAO = gl.createVertexArray();
       gl.bindVertexArray(sceneVAO);
       const bindAttr = (loc, arr) => {
-        const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        const b = gl.createBuffer();
+        sceneVBOs.push(b);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
         gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
         gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
       };
@@ -1384,42 +1445,143 @@
 
     function parseGLB(buf) {
       const dv = new DataView(buf);
-      if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('有効なバイナリGLBファイルではありません');
+      if (buf.byteLength < 28 || dv.getUint32(0, true) !== 0x46546C67) {
+        throw new Error('有効なバイナリGLBファイルではありません');
+      }
       const jsonLen = dv.getUint32(12, true);
+      if (20 + jsonLen + 8 > buf.byteLength) throw new Error('破損したGLBヘッダーです');
       const gltf = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jsonLen)));
       const binOff = 20 + jsonLen + 8;
-      const getAcc = (accIdx) => {
-        const acc = gltf.accessors[accIdx];
+
+      const getAccInfo = (accIdx) => {
+        const acc = gltf.accessors?.[accIdx];
+        if (!acc || acc.bufferView === undefined) return null;
         const bv = gltf.bufferViews[acc.bufferView];
         const byteOff = binOff + (bv.byteOffset || 0) + (acc.byteOffset || 0);
-        const comps = acc.type === 'VEC3' ? 3 : (acc.type === 'VEC2' ? 2 : 1);
-        const count = acc.count * comps;
-        if (acc.componentType === 5126) return new Float32Array(buf, byteOff, count);
-        if (acc.componentType === 5123) return new Uint16Array(buf, byteOff, count);
-        if (acc.componentType === 5125) return new Uint32Array(buf, byteOff, count);
-        return new Uint8Array(buf, byteOff, count);
-      };
-      const P=[], N=[], C=[];
-      for (const mesh of (gltf.meshes || [])) {
-        for (const prim of (mesh.primitives || [])) {
-          if (prim.attributes?.POSITION === undefined) continue;
-          const pos = getAcc(prim.attributes.POSITION);
-          const idx = prim.indices !== undefined ? getAcc(prim.indices) : null;
-          const mat = prim.material !== undefined ? gltf.materials?.[prim.material] : null;
-          const bc = mat?.pbrMetallicRoughness?.baseColorFactor || [0.76, 0.8, 0.88, 1];
-          const triCount = idx ? idx.length : pos.length / 3;
-          for (let t=0; t+2<triCount; t+=3) {
-            const i0 = idx ? idx[t] : t, i1 = idx ? idx[t+1] : t+1, i2 = idx ? idx[t+2] : t+2;
-            const a=[pos[i0*3],pos[i0*3+1],pos[i0*3+2]], b=[pos[i1*3],pos[i1*3+1],pos[i1*3+2]], c=[pos[i2*3],pos[i2*3+1],pos[i2*3+2]];
-            const ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2], vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2];
-            let nx=uy*vz-uz*vy, ny=uz*vx-ux*vz, nz=ux*vy-uy*vx, nl=Math.hypot(nx,ny,nz)||1;
-            nx/=nl; ny/=nl; nz/=nl;
-            for (const v of [a,b,c]) { P.push(v[0],v[1],v[2]); N.push(nx,ny,nz); C.push(bc[0],bc[1],bc[2]); }
+        const comps = acc.type === 'VEC4' ? 4 : (acc.type === 'VEC3' ? 3 : (acc.type === 'VEC2' ? 2 : 1));
+        const elemSize = acc.componentType === 5126 || acc.componentType === 5125 ? 4 : (acc.componentType === 5123 ? 2 : 1);
+        const stride = bv.byteStride || (comps * elemSize);
+        if (stride === comps * elemSize && (byteOff % elemSize === 0)) {
+          const count = acc.count * comps;
+          if (byteOff + count * elemSize <= buf.byteLength) {
+            let typed = null;
+            if (acc.componentType === 5126) typed = new Float32Array(buf, byteOff, count);
+            else if (acc.componentType === 5123) typed = new Uint16Array(buf, byteOff, count);
+            else if (acc.componentType === 5125) typed = new Uint32Array(buf, byteOff, count);
+            else if (acc.componentType === 5121) typed = new Uint8Array(buf, byteOff, count);
+            if (typed) return { typed, comps, count: acc.count, componentType: acc.componentType };
           }
         }
+        return { dvOff: byteOff, stride, comps, count: acc.count, componentType: acc.componentType };
+      };
+
+      const readScalar = (info, i) => {
+        if (info.typed) return info.typed[i];
+        const off = info.dvOff + i * info.stride;
+        if (info.componentType === 5123) return dv.getUint16(off, true);
+        if (info.componentType === 5125) return dv.getUint32(off, true);
+        return dv.getUint8(off);
+      };
+
+      const readVec3 = (info, idx, outArr, outOff, normalizeInt) => {
+        if (info.typed) {
+          const base = idx * info.comps;
+          let x = info.typed[base], y = info.typed[base + 1], z = info.typed[base + 2];
+          if (normalizeInt) {
+            const div = info.componentType === 5121 ? 255 : (info.componentType === 5123 ? 65535 : 1);
+            x /= div; y /= div; z /= div;
+          }
+          outArr[outOff] = x; outArr[outOff + 1] = y; outArr[outOff + 2] = z;
+          return;
+        }
+        const off = info.dvOff + idx * info.stride;
+        const step = info.componentType === 5126 ? 4 : (info.componentType === 5123 ? 2 : 1);
+        for (let c = 0; c < 3; c++) {
+          let v = info.componentType === 5126
+            ? dv.getFloat32(off + c * step, true)
+            : (info.componentType === 5123 ? dv.getUint16(off + c * step, true) : dv.getUint8(off + c * step));
+          if (normalizeInt) v /= (info.componentType === 5121 ? 255 : (info.componentType === 5123 ? 65535 : 1));
+          outArr[outOff + c] = v;
+        }
+      };
+
+      // Pass 1: collect primitives & count exact total vertices (eliminates millions of Array.push allocations)
+      const primJobs = [];
+      let totalTris = 0;
+      for (const mesh of (gltf.meshes || [])) {
+        for (const prim of (mesh.primitives || [])) {
+          if (prim.mode !== undefined && prim.mode !== 4) continue;
+          if (prim.attributes?.POSITION === undefined) continue;
+          const posInfo = getAccInfo(prim.attributes.POSITION);
+          if (!posInfo || !posInfo.count) continue;
+          const idxInfo = prim.indices !== undefined ? getAccInfo(prim.indices) : null;
+          const nrmInfo = prim.attributes.NORMAL !== undefined ? getAccInfo(prim.attributes.NORMAL) : null;
+          const colInfo = prim.attributes.COLOR_0 !== undefined ? getAccInfo(prim.attributes.COLOR_0) : null;
+          const mat = prim.material !== undefined ? gltf.materials?.[prim.material] : null;
+          const bc = mat?.pbrMetallicRoughness?.baseColorFactor || [0.76, 0.8, 0.88, 1];
+          const vertCount = idxInfo ? idxInfo.count : posInfo.count;
+          const tris = Math.floor(vertCount / 3);
+          if (tris <= 0) continue;
+          totalTris += tris;
+          primJobs.push({ posInfo, idxInfo, nrmInfo, colInfo, bc, tris });
+        }
       }
-      if (!P.length) throw new Error('GLB内にジオメトリが見つかりません');
-      uploadMesh(new Float32Array(P), new Float32Array(N), new Float32Array(C));
+      if (!totalTris) throw new Error('GLB内にジオメトリが見つかりません');
+
+      // Pass 2: write directly into pre-allocated Float32Arrays
+      const totalFloats = totalTris * 9;
+      const outP = new Float32Array(totalFloats);
+      const outN = new Float32Array(totalFloats);
+      const outC = new Float32Array(totalFloats);
+      let cursor = 0;
+      for (const job of primJobs) {
+        const { posInfo, idxInfo, nrmInfo, colInfo, bc, tris } = job;
+        for (let t = 0; t < tris; t++) {
+          const baseIdx = t * 3;
+          const i0 = idxInfo ? readScalar(idxInfo, baseIdx) : baseIdx;
+          const i1 = idxInfo ? readScalar(idxInfo, baseIdx + 1) : baseIdx + 1;
+          const i2 = idxInfo ? readScalar(idxInfo, baseIdx + 2) : baseIdx + 2;
+          if (i0 >= posInfo.count || i1 >= posInfo.count || i2 >= posInfo.count) continue;
+
+          readVec3(posInfo, i0, outP, cursor, false);
+          readVec3(posInfo, i1, outP, cursor + 3, false);
+          readVec3(posInfo, i2, outP, cursor + 6, false);
+
+          if (nrmInfo && i0 < nrmInfo.count && i1 < nrmInfo.count && i2 < nrmInfo.count) {
+            readVec3(nrmInfo, i0, outN, cursor, false);
+            readVec3(nrmInfo, i1, outN, cursor + 3, false);
+            readVec3(nrmInfo, i2, outN, cursor + 6, false);
+          } else {
+            const ax = outP[cursor], ay = outP[cursor + 1], az = outP[cursor + 2];
+            const ux = outP[cursor + 3] - ax, uy = outP[cursor + 4] - ay, uz = outP[cursor + 5] - az;
+            const vx = outP[cursor + 6] - ax, vy = outP[cursor + 7] - ay, vz = outP[cursor + 8] - az;
+            let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+            const nl = Math.hypot(nx, ny, nz) || 1;
+            nx /= nl; ny /= nl; nz /= nl;
+            outN[cursor] = nx; outN[cursor + 1] = ny; outN[cursor + 2] = nz;
+            outN[cursor + 3] = nx; outN[cursor + 4] = ny; outN[cursor + 5] = nz;
+            outN[cursor + 6] = nx; outN[cursor + 7] = ny; outN[cursor + 8] = nz;
+          }
+
+          if (colInfo && i0 < colInfo.count && i1 < colInfo.count && i2 < colInfo.count) {
+            const normInt = colInfo.componentType !== 5126;
+            readVec3(colInfo, i0, outC, cursor, normInt);
+            readVec3(colInfo, i1, outC, cursor + 3, normInt);
+            readVec3(colInfo, i2, outC, cursor + 6, normInt);
+          } else {
+            outC[cursor] = bc[0]; outC[cursor + 1] = bc[1]; outC[cursor + 2] = bc[2];
+            outC[cursor + 3] = bc[0]; outC[cursor + 4] = bc[1]; outC[cursor + 5] = bc[2];
+            outC[cursor + 6] = bc[0]; outC[cursor + 7] = bc[1]; outC[cursor + 8] = bc[2];
+          }
+          cursor += 9;
+        }
+      }
+      if (!cursor) throw new Error('GLB内に有効な三角形メッシュがありません');
+      uploadMesh(
+        cursor === totalFloats ? outP : outP.subarray(0, cursor),
+        cursor === totalFloats ? outN : outN.subarray(0, cursor),
+        cursor === totalFloats ? outC : outC.subarray(0, cursor)
+      );
     }
 
     async function handle3DFile(file) {
@@ -1429,8 +1591,9 @@
         else if (ext === 'glb') parseGLB(await file.arrayBuffer());
         else throw new Error('.glb または .obj を指定してください');
         document.getElementById('scene-badge').textContent = `3D: ${file.name}`;
+        showToast(`3Dモデルを読み込みました: ${file.name}`);
       } catch (e) {
-        alert('3Dモデル読み込みエラー: ' + e.message);
+        showToast('3Dモデル読み込みエラー: ' + e.message, true);
       }
     }
 
@@ -1446,7 +1609,8 @@
       daylight:  { sky:[0.56,0.72,0.88], amb:[0.62,0.68,0.75], kDir:[0.5,0.95,0.4], kCol:[1.15,1.12,1.04], fCol:[0.65,0.8,0.98] },
     };
 
-    let curLight = 'nightNeon', camMode = 'orbit', isPlaying = true, seqT = 0;
+    const prefersReducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    let curLight = 'nightNeon', camMode = 'orbit', isPlaying = !prefersReducedMotion, seqT = 0;
     let manualCam = false, yaw = 0.6, pitch = 0.28, dist = 18.5, target = [...sceneCenter];
     const customKFs = []; // [{ yaw, pitch, dist, target:[x,y,z] }]
 
@@ -1602,13 +1766,14 @@
 
     // Material 3 Snackbar Helper & Play/Pause SVG Icon Sync
     let snackTimer = null;
-    function showToast(msg) {
+    function showToast(msg, isError = false) {
       const el = document.getElementById('m3-snackbar');
       if (!el) return;
       el.textContent = msg;
+      el.classList.toggle('is-error', Boolean(isError));
       el.classList.add('show');
       clearTimeout(snackTimer);
-      snackTimer = setTimeout(() => el.classList.remove('show'), 2600);
+      snackTimer = setTimeout(() => el.classList.remove('show'), isError ? 4000 : 2600);
     }
 
     function updatePlayIcon() {
@@ -1700,31 +1865,39 @@
       const iEl = document.getElementById('list-imgs');
       iEl.innerHTML = refImgs.length ? refImgs.map((x,i) => `
         <div class="m3-thumb-card">
-          <img src="${x.url}" alt="Picture ${i+1}" />
+          <img src="${safeHref(x.url)}" alt="Picture ${i+1}" />
           <div class="m3-thumb-meta"><span class="mono">&lt;Pic ${i+1}&gt;</span><button data-di="${i}" type="button" class="m3-del-btn" aria-label="削除">×</button></div>
         </div>
       `).join('') : '<div class="m3-empty" style="grid-column:span 3">未登録</div>';
-      iEl.querySelectorAll('[data-di]').forEach(b => b.addEventListener('click', () => { refImgs.splice(+b.dataset.di,1); renderMediaLists(); }));
+      iEl.querySelectorAll('[data-di]').forEach(b => b.addEventListener('click', () => {
+        const [removed] = refImgs.splice(+b.dataset.di, 1);
+        revokeMediaItem(removed);
+        renderMediaLists();
+      }));
 
       const vEl = document.getElementById('list-vids');
       vEl.innerHTML = refVids.length ? refVids.map((x,i) => `
         <div class="m3-thumb-card" style="padding:8px; display:flex; flex-direction:column; gap:6px;">
-          <video src="${x.url}" controls muted playsinline style="width:100%; border-radius:6px; max-height:132px; background:#000;"></video>
+          <video src="${safeHref(x.url)}" controls muted playsinline style="width:100%; border-radius:6px; max-height:132px; background:#000;"></video>
           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10.8px;">
-            <span class="mono" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">&lt;Video ${i+1}&gt; ${x.name}</span>
+            <span class="mono" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">&lt;Video ${i+1}&gt; ${escHtml(x.name)}</span>
             <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-              <a href="${x.url}" download="${x.name}" class="m3-link-btn">保存</a>
+              <a href="${safeHref(x.url)}" download="${escHtml(x.name)}" class="m3-link-btn">保存</a>
               <button data-dv="${i}" type="button" class="m3-del-btn" aria-label="削除">×</button>
             </div>
           </div>
         </div>
       `).join('') : '<div class="m3-empty">未登録（5秒録画または MP4 追加）</div>';
-      vEl.querySelectorAll('[data-dv]').forEach(b => b.addEventListener('click', () => { URL.revokeObjectURL(refVids[+b.dataset.dv].url); refVids.splice(+b.dataset.dv,1); renderMediaLists(); }));
+      vEl.querySelectorAll('[data-dv]').forEach(b => b.addEventListener('click', () => {
+        const [removed] = refVids.splice(+b.dataset.dv, 1);
+        revokeMediaItem(removed);
+        renderMediaLists();
+      }));
 
       const aEl = document.getElementById('list-auds');
       aEl.innerHTML = refAuds.length ? refAuds.map((x,i) => `
         <div class="m3-list-row">
-          <span class="mono" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">&lt;Audio ${i+1}&gt; ${x.name}</span>
+          <span class="mono" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">&lt;Audio ${i+1}&gt; ${escHtml(x.name)}</span>
           <button data-da="${i}" type="button" class="m3-del-btn" aria-label="削除">×</button>
         </div>
       `).join('') : '<div class="m3-empty">任意（声・BGM・環境音リファレンス）</div>';
@@ -1816,7 +1989,11 @@
       off.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, tw, th);
       off.toBlob(blob => {
         if (!blob) return;
-        refImgs.push({ name: `capture_${curAspect.replace(':','x')}_${refImgs.length+1}.png`, url: off.toDataURL('image/png'), blob });
+        refImgs.push({
+          name: `capture_${curAspect.replace(':','x')}_${refImgs.length+1}.png`,
+          url: URL.createObjectURL(blob),
+          blob,
+        });
         renderMediaLists(); switchTab('media');
         showToast(`<Picture ${refImgs.length}> (${curAspect} · ${tw}×${th}) をキャプチャしました`);
       }, 'image/png');
@@ -1836,6 +2013,7 @@
       const chunks = [];
       mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
       mr.onstop = () => {
+        stream.getTracks().forEach(t => t.stop());
         recording = false; document.getElementById('rec-badge').classList.add('hidden');
         const blob = new Blob(chunks, { type: 'video/webm' });
         refVids.push({ name: `camera_${curAspect.replace(':','x')}_${curRes}_${curFps}fps_${refVids.length+1}.webm`, url: URL.createObjectURL(blob), blob });
@@ -1854,8 +2032,8 @@
     document.getElementById('btn-rec').addEventListener('click', recVideo);
     document.getElementById('btn-rec-2').addEventListener('click', recVideo);
 
-    // File Inputs & Drag-and-Drop
-    document.getElementById('inp-3d-file').addEventListener('change', e => { if (e.target.files?.[0]) { handle3DFile(e.target.files[0]); showToast(`3Dモデルを読み込みました: ${e.target.files[0].name}`); } e.target.value=''; });
+    // File Inputs & Drag-and-Drop (anti-flicker dragDepth + smart routing)
+    document.getElementById('inp-3d-file').addEventListener('change', e => { if (e.target.files?.[0]) handle3DFile(e.target.files[0]); e.target.value=''; });
     document.getElementById('inp-ref-img').addEventListener('change', e => {
       for (const f of Array.from(e.target.files||[])) { if (refImgs.length>=9) break; refImgs.push({ name:f.name, url:URL.createObjectURL(f), blob:f }); }
       renderMediaLists(); e.target.value='';
@@ -1870,14 +2048,26 @@
     });
 
     const dz = document.getElementById('drop-zone'), ov = document.getElementById('drop-overlay');
-    dz.addEventListener('dragover', e => { e.preventDefault(); ov.classList.remove('hidden'); });
-    dz.addEventListener('dragleave', () => ov.classList.add('hidden'));
+    let dragDepth = 0;
+    dz.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; ov.classList.remove('hidden'); });
+    dz.addEventListener('dragover', e => { e.preventDefault(); });
+    dz.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (dragDepth === 0) ov.classList.add('hidden'); });
     dz.addEventListener('drop', e => {
-      e.preventDefault(); ov.classList.add('hidden');
+      e.preventDefault(); dragDepth = 0; ov.classList.add('hidden');
+      const onGen3dImg = !document.getElementById('tab-gen3d').classList.contains('hidden')
+        && !document.getElementById('hy3d-panel').classList.contains('hidden');
       for (const f of Array.from(e.dataTransfer.files || [])) {
         const ext = f.name.split('.').pop().toLowerCase();
-        if (ext === 'glb' || ext === 'obj') { handle3DFile(f); showToast(`3Dモデルを読み込みました: ${f.name}`); }
-        else if (f.type.startsWith('image/') && refImgs.length < 9) { refImgs.push({ name:f.name, url:URL.createObjectURL(f), blob:f }); renderMediaLists(); showToast(`参照画像を追加: ${f.name}`); }
+        if (ext === 'glb' || ext === 'obj') { handle3DFile(f); }
+        else if (f.type.startsWith('image/')) {
+          if (onGen3dImg && typeof setHy3dFile === 'function') {
+            const slotKey = hy3dInputMode === 'sheet' ? 'turnaround_sheet' : 'front';
+            setHy3dFile(slotKey, f);
+            showToast(`3D生成スロットに画像を設定: ${f.name}`);
+          } else if (refImgs.length < 9) {
+            refImgs.push({ name:f.name, url:URL.createObjectURL(f), blob:f }); renderMediaLists(); showToast(`参照画像を追加: ${f.name}`);
+          }
+        }
         else if (f.type.startsWith('video/') && refVids.length < 3) { refVids.push({ name:f.name, url:URL.createObjectURL(f), blob:f }); renderMediaLists(); showToast(`参照動画を追加: ${f.name}`); }
         else if (f.type.startsWith('audio/') && refAuds.length < 3) { refAuds.push({ name:f.name, blob:f }); renderMediaLists(); showToast(`参照音声を追加: ${f.name}`); }
       }
@@ -2104,6 +2294,20 @@
     updateSpecUI();
 
     document.getElementById('btn-play').addEventListener('click', () => { isPlaying=!isPlaying; updatePlayIcon(); });
+    document.getElementById('btn-reset-view').addEventListener('click', () => {
+      manualCam = false; seqT = 0; yaw = 0.6; pitch = 0.28; dist = 18.5; target = [...sceneCenter];
+      isPlaying = !prefersReducedMotion;
+      updatePlayIcon();
+      showToast('カメラ視点をリセットしました');
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || document.activeElement?.isContentEditable) return;
+      e.preventDefault();
+      isPlaying = !isPlaying;
+      updatePlayIcon();
+    });
     const tlSlider = document.getElementById('tl-slider');
     tlSlider.addEventListener('input', e => { seqT = parseFloat(e.target.value); manualCam = false; });
 
@@ -2217,13 +2421,48 @@
     }
 
     document.getElementById('btn-export-cfg').addEventListener('click', () => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(getConfig(), null, 2)], { type: 'application/json' }));
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify(getConfig(), null, 2)], { type: 'application/json' }));
+      a.href = url;
       a.download = `minimax_h3_${h3Mode}_${curAspect.replace(':','x')}_${curRes}_${curFps}fps.json`;
       a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
 
+    const activeJobs = {
+      gen: { ctrl: null, jobId: null },
+      hy3d: { ctrl: null, jobId: null },
+      forma: { ctrl: null, jobId: null },
+    };
+
+    function abortStudioJob(kind, msgEl) {
+      const slot = activeJobs[kind];
+      if (!slot) return;
+      if (slot.ctrl) { slot.ctrl.abort(); slot.ctrl = null; }
+      if (slot.jobId && backendBase !== undefined) {
+        fetch(`${backendBase}/api/cancel/${encodeURIComponent(slot.jobId)}`, {
+          method: 'POST', headers: authHeaders(),
+        }).catch(() => {});
+        slot.jobId = null;
+      }
+      if (msgEl) msgEl.textContent = 'キャンセルしました';
+    }
+
+    async function sleepAbortable(ms, signal) {
+      await new Promise((resolve, reject) => {
+        if (signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
+        const t = setTimeout(resolve, ms);
+        signal?.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); }, { once: true });
+      });
+    }
+
+    document.getElementById('gen-cancel-btn').addEventListener('click', () => abortStudioJob('gen', document.getElementById('prog-msg')));
+    document.getElementById('hy3d-cancel-btn').addEventListener('click', () => abortStudioJob('hy3d', document.getElementById('hy3d-prog-msg')));
+    document.getElementById('forma-cancel-btn').addEventListener('click', () => abortStudioJob('forma', document.getElementById('forma-prog-msg')));
+
     document.getElementById('btn-generate').addEventListener('click', async () => {
+      const btn = document.getElementById('btn-generate');
+      if (btn.disabled) return;
       const pBox=document.getElementById('prog-box'), pMsg=document.getElementById('prog-msg'), pPct=document.getElementById('prog-pct'), pBar=document.getElementById('prog-bar'), oBox=document.getElementById('out-box');
       if (!backendOK) {
         pBox.classList.remove('hidden');
@@ -2231,6 +2470,9 @@
         pPct.textContent = '--'; pBar.style.width = '0%';
         return;
       }
+      const ctrl = new AbortController();
+      activeJobs.gen.ctrl = ctrl; activeJobs.gen.jobId = null;
+      btn.disabled = true;
       try {
         pBox.classList.remove('hidden'); oBox.classList.add('hidden');
         pMsg.textContent = '参照素材を Colab L4 へ送信中...'; pPct.textContent = '15%'; pBar.style.width = '15%';
@@ -2240,28 +2482,35 @@
         refVids.forEach((x,i) => fd.append(`ref_video_${i}`, x.blob, x.name));
         refAuds.forEach((x,i) => fd.append(`ref_audio_${i}`, x.blob, x.name));
 
-        const res = await fetch(`${backendBase}/api/generate`, { method:'POST', headers: authHeaders(), body:fd });
+        const res = await fetch(`${backendBase}/api/generate`, { method:'POST', headers: authHeaders(), body:fd, signal: ctrl.signal });
         if (!res.ok) throw new Error(await res.text());
         const job = await res.json();
+        activeJobs.gen.jobId = job.job_id;
 
-        while (true) {
-          await new Promise(r => setTimeout(r, 3000));
-          const stRes = await fetch(`${backendBase}/api/status/${job.job_id}`, { headers: authHeaders() });
+        while (!ctrl.signal.aborted) {
+          await sleepAbortable(3000, ctrl.signal);
+          const stRes = await fetch(`${backendBase}/api/status/${encodeURIComponent(job.job_id)}`, { headers: authHeaders(), signal: ctrl.signal });
           if (!stRes.ok) throw new Error(await stRes.text());
           const st = await stRes.json();
           pMsg.textContent = st.message || '生成中...';
           pPct.textContent = `${st.progress||40}%`; pBar.style.width = `${st.progress||40}%`;
           if (st.state === 'done') {
-            const mediaSrc = withToken(st.video_url);
+            const mediaSrc = safeHref(withToken(st.video_url));
             oBox.classList.remove('hidden');
-            oBox.innerHTML = `<div style="font-size:10.8px; font-weight:700; color:var(--md-primary);">生成完了（${curAspect} · ${curRes} · ${curFps}fps + ステレオ音声）</div>
+            oBox.innerHTML = `<div style="font-size:10.8px; font-weight:700; color:var(--md-primary);">生成完了（${escHtml(curAspect)} · ${escHtml(curRes)} · ${escHtml(curFps)}fps + ステレオ音声）</div>
               <video src="${mediaSrc}" controls autoplay loop style="width:100%; border-radius:6px; background:#000;"></video>
-              <a href="${mediaSrc}" download class="m3-btn m3-btn-filled m3-btn-sm" style="text-decoration:none; width:100%;">MP4 をダウンロード</a>`;
+              <a href="${mediaSrc}" download class="m3-btn m3-btn-filled m3-btn-sm" rel="noopener noreferrer" style="text-decoration:none; width:100%;">MP4 をダウンロード</a>`;
             break;
           }
+          if (st.state === 'cancelled') { pMsg.textContent = 'キャンセルしました'; break; }
           if (st.state === 'error') throw new Error(st.error || '生成エラー');
         }
-      } catch (e) { pMsg.textContent = 'エラー: ' + e.message; }
+      } catch (e) {
+        if (e.name !== 'AbortError') pMsg.textContent = 'エラー: ' + e.message;
+      } finally {
+        btn.disabled = false;
+        activeJobs.gen.ctrl = null; activeJobs.gen.jobId = null;
+      }
     });
 
     // =========================================================================
@@ -2269,6 +2518,27 @@
     // =========================================================================
     let hy3dInputMode = 'sheet';
     const hy3dFiles = { turnaround_sheet: null, front: null, left: null, back: null };
+    const hy3dSlotMap = {
+      turnaround_sheet: { img: 'prev-hy3d-sheet', ph: 'ph-hy3d-sheet', name: 'name-hy3d-sheet' },
+      front: { img: 'prev-hy3d-front', ph: 'ph-hy3d-front', name: 'name-hy3d-front' },
+      left: { img: 'prev-hy3d-left', ph: 'ph-hy3d-left', name: 'name-hy3d-left' },
+      back: { img: 'prev-hy3d-back', ph: 'ph-hy3d-back', name: 'name-hy3d-back' },
+    };
+
+    function setHy3dFile(key, f) {
+      const meta = hy3dSlotMap[key];
+      if (!meta || !f) return;
+      hy3dFiles[key] = f;
+      document.getElementById(meta.name).textContent = `${f.name} (${(f.size / 1024).toFixed(0)} KB)`;
+      const imgEl = document.getElementById(meta.img);
+      const phEl = document.getElementById(meta.ph);
+      if (imgEl.dataset.blobUrl) URL.revokeObjectURL(imgEl.dataset.blobUrl);
+      const blobUrl = URL.createObjectURL(f);
+      imgEl.dataset.blobUrl = blobUrl;
+      imgEl.src = blobUrl;
+      imgEl.hidden = false;
+      phEl.classList.add('hidden');
+    }
 
     document.querySelectorAll('.hy3d-mode-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -2279,27 +2549,33 @@
       });
     });
 
-    function bindHy3dPreview(inputId, key, imgId, phId, nameId) {
+    function bindHy3dPreview(inputId, key) {
       const inp = document.getElementById(inputId);
       if (!inp) return;
       inp.addEventListener('change', (e) => {
         const f = e.target.files?.[0];
-        if (!f) return;
-        hy3dFiles[key] = f;
-        document.getElementById(nameId).textContent = `${f.name} (${(f.size / 1024).toFixed(0)} KB)`;
-        const imgEl = document.getElementById(imgId);
-        const phEl = document.getElementById(phId);
-        imgEl.src = URL.createObjectURL(f);
-        imgEl.hidden = false;
-        phEl.classList.add('hidden');
+        if (f) setHy3dFile(key, f);
       });
     }
-    bindHy3dPreview('inp-hy3d-sheet', 'turnaround_sheet', 'prev-hy3d-sheet', 'ph-hy3d-sheet', 'name-hy3d-sheet');
-    bindHy3dPreview('inp-hy3d-front', 'front', 'prev-hy3d-front', 'ph-hy3d-front', 'name-hy3d-front');
-    bindHy3dPreview('inp-hy3d-left', 'left', 'prev-hy3d-left', 'ph-hy3d-left', 'name-hy3d-left');
-    bindHy3dPreview('inp-hy3d-back', 'back', 'prev-hy3d-back', 'ph-hy3d-back', 'name-hy3d-back');
+    bindHy3dPreview('inp-hy3d-sheet', 'turnaround_sheet');
+    bindHy3dPreview('inp-hy3d-front', 'front');
+    bindHy3dPreview('inp-hy3d-left', 'left');
+    bindHy3dPreview('inp-hy3d-back', 'back');
+
+    const hy3dPanelEl = document.getElementById('hy3d-panel');
+    hy3dPanelEl?.addEventListener('dragover', e => e.preventDefault());
+    hy3dPanelEl?.addEventListener('drop', e => {
+      const f = Array.from(e.dataTransfer?.files || []).find(x => x.type.startsWith('image/'));
+      if (!f) return;
+      e.preventDefault(); e.stopPropagation();
+      const slotKey = hy3dInputMode === 'sheet' ? 'turnaround_sheet' : 'front';
+      setHy3dFile(slotKey, f);
+      showToast(`3D生成スロットに画像を設定: ${f.name}`);
+    });
 
     document.getElementById('btn-gen-3d').addEventListener('click', async () => {
+      const btn = document.getElementById('btn-gen-3d');
+      if (btn.disabled) return;
       const pBox = document.getElementById('hy3d-prog-box');
       const pMsg = document.getElementById('hy3d-prog-msg');
       const pPct = document.getElementById('hy3d-prog-pct');
@@ -2315,10 +2591,10 @@
 
       const fd = new FormData();
       if (hy3dInputMode === 'sheet') {
-        if (!hy3dFiles.turnaround_sheet) { showToast('三面図または画像を選択してください'); return; }
+        if (!hy3dFiles.turnaround_sheet) { showToast('三面図または画像を選択してください', true); return; }
         fd.append('turnaround_sheet', hy3dFiles.turnaround_sheet, hy3dFiles.turnaround_sheet.name);
       } else {
-        if (!hy3dFiles.front) { showToast('正面画像 (Front) を選択してください'); return; }
+        if (!hy3dFiles.front) { showToast('正面画像 (Front) を選択してください', true); return; }
         fd.append('front', hy3dFiles.front, hy3dFiles.front.name);
         if (hy3dFiles.left) fd.append('left', hy3dFiles.left, hy3dFiles.left.name);
         if (hy3dFiles.back) fd.append('back', hy3dFiles.back, hy3dFiles.back.name);
@@ -2335,19 +2611,23 @@
       };
       fd.append('config', JSON.stringify(cfg));
 
+      const ctrl = new AbortController();
+      activeJobs.hy3d.ctrl = ctrl; activeJobs.hy3d.jobId = null;
+      btn.disabled = true;
       try {
         pBox.classList.remove('hidden'); oBox.classList.add('hidden');
         pMsg.textContent = '画像を Colab L4 へ送信中...'; pPct.textContent = '10%'; pBar.value = 10;
 
         const res = await fetch(`${backendBase}/api/generate_3d_multiview`, {
-          method: 'POST', headers: authHeaders(), body: fd,
+          method: 'POST', headers: authHeaders(), body: fd, signal: ctrl.signal,
         });
         if (!res.ok) throw new Error(await res.text());
         const job = await res.json();
+        activeJobs.hy3d.jobId = job.job_id;
 
-        while (true) {
-          await new Promise(r => setTimeout(r, 3000));
-          const stRes = await fetch(`${backendBase}/api/status/${job.job_id}`, { headers: authHeaders() });
+        while (!ctrl.signal.aborted) {
+          await sleepAbortable(3000, ctrl.signal);
+          const stRes = await fetch(`${backendBase}/api/status/${encodeURIComponent(job.job_id)}`, { headers: authHeaders(), signal: ctrl.signal });
           if (!stRes.ok) throw new Error(await stRes.text());
           const st = await stRes.json();
           const pct = Number(st.progress || 30);
@@ -2355,25 +2635,25 @@
           pPct.textContent = `${pct}%`; pBar.value = pct;
 
           if (st.state === 'done') {
-            const glbSrc = withToken(st.glb_url || st.output_url);
-            const glbResp = await fetch(glbSrc);
+            const glbSrc = safeHref(withToken(st.glb_url || st.output_url));
+            const glbResp = await fetch(glbSrc, { signal: ctrl.signal });
             if (glbResp.ok) {
               parseGLB(await glbResp.arrayBuffer());
               document.getElementById('scene-badge').textContent = `3D: ${st.output_filename || 'Hunyuan3D.glb'}`;
               showToast('生成した 3D モデルをステージへ自動ロードしました');
             }
             const sheetHtml = st.turnaround_url
-              ? `<img src="${withToken(st.turnaround_url)}" alt="Blender 5.3 Turnaround" style="width:100%; border-radius:6px; border:1px solid var(--md-outline-variant);" />`
+              ? `<img src="${safeHref(withToken(st.turnaround_url))}" alt="Blender 5.3 Turnaround" style="width:100%; border-radius:6px; border:1px solid var(--md-outline-variant);" />`
               : '';
             const blendBtn = st.blend_url
-              ? `<a href="${withToken(st.blend_url)}" download class="m3-btn m3-btn-outlined m3-btn-sm" style="text-decoration:none;">.blend 保存</a>`
+              ? `<a href="${safeHref(withToken(st.blend_url))}" download rel="noopener noreferrer" class="m3-btn m3-btn-outlined m3-btn-sm" style="text-decoration:none;">.blend 保存</a>`
               : '';
             oBox.classList.remove('hidden');
             oBox.innerHTML = `
-              <div style="font-size:10.8px; font-weight:700; color:var(--md-primary);">3D 生成・ステージ読込完了</div>
+              <div style="font-size:10.8px; font-weight:700; color:var(--md-primary);">3D 生成・ステージ読込完了 (${escHtml(st.output_filename || 'model.glb')})</div>
               ${sheetHtml}
               <div class="m3-grid-2">
-                <a href="${glbSrc}" download class="m3-btn m3-btn-tonal m3-btn-sm" style="text-decoration:none;">.glb 保存</a>
+                <a href="${glbSrc}" download rel="noopener noreferrer" class="m3-btn m3-btn-tonal m3-btn-sm" style="text-decoration:none;">.glb 保存</a>
                 ${blendBtn}
               </div>
               <button id="btn-go-stage" type="button" class="m3-btn m3-btn-filled m3-btn-sm">1. ステージでカメラ演出へ進む</button>
@@ -2381,10 +2661,14 @@
             document.getElementById('btn-go-stage').addEventListener('click', () => switchTab('stage'));
             break;
           }
+          if (st.state === 'cancelled') { pMsg.textContent = 'キャンセルしました'; break; }
           if (st.state === 'error') throw new Error(st.error || '3D生成エラー');
         }
       } catch (e) {
-        pMsg.textContent = 'エラー: ' + e.message;
+        if (e.name !== 'AbortError') pMsg.textContent = 'エラー: ' + e.message;
+      } finally {
+        btn.disabled = false;
+        activeJobs.hy3d.ctrl = null; activeJobs.hy3d.jobId = null;
       }
     });
 
@@ -2440,6 +2724,8 @@
     if (initEngParam === 'forma') switchGen3dEngine('forma');
 
     document.getElementById('btn-gen-forma').addEventListener('click', async () => {
+      const btn = document.getElementById('btn-gen-forma');
+      if (btn.disabled) return;
       const pBox = document.getElementById('forma-prog-box');
       const pMsg = document.getElementById('forma-prog-msg');
       const pPct = document.getElementById('forma-prog-pct');
@@ -2447,7 +2733,7 @@
       const oBox = document.getElementById('forma-out-box');
       const script = document.getElementById('txt-forma-script').value.trim();
 
-      if (!script) { showToast('Forma-Pipe スクリプトを入力してください'); return; }
+      if (!script) { showToast('Forma-Pipe スクリプトを入力してください', true); return; }
       if (!backendOK) {
         pBox.classList.remove('hidden');
         pMsg.textContent = 'サーバー未接続です。Colab L4 接続またはローカル studio_server.py を起動してください（MCP ならローカルのみで即時生成できます）。';
@@ -2455,6 +2741,9 @@
         return;
       }
 
+      const ctrl = new AbortController();
+      activeJobs.forma.ctrl = ctrl; activeJobs.forma.jobId = null;
+      btn.disabled = true;
       try {
         pBox.classList.remove('hidden'); oBox.classList.add('hidden');
         pMsg.textContent = 'Forma B-Rep 水密ジオメトリを評価中...'; pPct.textContent = '20%'; pBar.value = 20;
@@ -2462,6 +2751,7 @@
         const res = await fetch(`${backendBase}/api/generate_forma`, {
           method: 'POST',
           headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
           body: JSON.stringify({
             script,
             name: activeFormaId || 'forma_part',
@@ -2472,10 +2762,11 @@
         });
         if (!res.ok) throw new Error(await res.text());
         const job = await res.json();
+        activeJobs.forma.jobId = job.job_id;
 
-        while (true) {
-          await new Promise(r => setTimeout(r, 1200));
-          const stRes = await fetch(`${backendBase}/api/status/${job.job_id}`, { headers: authHeaders() });
+        while (!ctrl.signal.aborted) {
+          await sleepAbortable(1200, ctrl.signal);
+          const stRes = await fetch(`${backendBase}/api/status/${encodeURIComponent(job.job_id)}`, { headers: authHeaders(), signal: ctrl.signal });
           if (!stRes.ok) throw new Error(await stRes.text());
           const st = await stRes.json();
           const pct = Number(st.progress || 40);
@@ -2483,8 +2774,8 @@
           pPct.textContent = `${pct}%`; pBar.value = pct;
 
           if (st.state === 'done') {
-            const glbSrc = withToken(st.glb_url || st.output_url);
-            const glbResp = await fetch(glbSrc);
+            const glbSrc = safeHref(withToken(st.glb_url || st.output_url));
+            const glbResp = await fetch(glbSrc, { signal: ctrl.signal });
             if (glbResp.ok) {
               parseGLB(await glbResp.arrayBuffer());
               document.getElementById('scene-badge').textContent = `Forma: ${st.output_filename || 'model_forma.glb'}`;
@@ -2492,20 +2783,20 @@
             }
             const imgUrl = st.turnaround_url || st.preview_url;
             const prevHtml = imgUrl
-              ? `<img src="${withToken(imgUrl)}" alt="Forma Preview" style="width:100%; border-radius:6px; border:1px solid var(--md-outline-variant);" />`
+              ? `<img src="${safeHref(withToken(imgUrl))}" alt="Forma Preview" style="width:100%; border-radius:6px; border:1px solid var(--md-outline-variant);" />`
               : '';
             const svgBtn = st.blueprint_url
-              ? `<a href="${withToken(st.blueprint_url)}" download class="m3-btn m3-btn-outlined m3-btn-sm" style="text-decoration:none;">SVG 図面保存</a>`
+              ? `<a href="${safeHref(withToken(st.blueprint_url))}" download rel="noopener noreferrer" class="m3-btn m3-btn-outlined m3-btn-sm" style="text-decoration:none;">SVG 図面保存</a>`
               : '';
             const blendBtn = st.blend_url
-              ? `<a href="${withToken(st.blend_url)}" download class="m3-btn m3-btn-outlined m3-btn-sm" style="text-decoration:none;">.blend 保存</a>`
+              ? `<a href="${safeHref(withToken(st.blend_url))}" download rel="noopener noreferrer" class="m3-btn m3-btn-outlined m3-btn-sm" style="text-decoration:none;">.blend 保存</a>`
               : '';
             oBox.classList.remove('hidden');
             oBox.innerHTML = `
-              <div style="font-size:10.8px; font-weight:700; color:var(--md-primary);">Forma 水密 GLB 生成完了</div>
+              <div style="font-size:10.8px; font-weight:700; color:var(--md-primary);">Forma 水密 GLB 生成完了 (${escHtml(st.output_filename || 'model_forma.glb')})</div>
               ${prevHtml}
               <div class="m3-grid-2">
-                <a href="${glbSrc}" download class="m3-btn m3-btn-tonal m3-btn-sm" style="text-decoration:none;">.glb 保存</a>
+                <a href="${glbSrc}" download rel="noopener noreferrer" class="m3-btn m3-btn-tonal m3-btn-sm" style="text-decoration:none;">.glb 保存</a>
                 ${svgBtn}
               </div>
               ${blendBtn}
@@ -2514,10 +2805,14 @@
             document.getElementById('btn-forma-go-stage').addEventListener('click', () => switchTab('stage'));
             break;
           }
+          if (st.state === 'cancelled') { pMsg.textContent = 'キャンセルしました'; break; }
           if (st.state === 'error') throw new Error(st.error || 'Forma 生成エラー');
         }
       } catch (e) {
-        pMsg.textContent = 'エラー: ' + e.message;
+        if (e.name !== 'AbortError') pMsg.textContent = 'エラー: ' + e.message;
+      } finally {
+        btn.disabled = false;
+        activeJobs.forma.ctrl = null; activeJobs.forma.jobId = null;
       }
     });
 
@@ -2531,10 +2826,11 @@
     });
 
     // =========================================================================
-    // 5. Render Loop
+    // 5. Render Loop (pauses when hidden / offscreen to save GPU & battery)
     // =========================================================================
-    let lastT = performance.now();
+    let lastT = performance.now(), stageSkipped = false, mainRaf = 0;
     function renderFrame(dt) {
+      if (glContextLost || !sceneVAO) return;
       const rect = canvas.parentElement.getBoundingClientRect();
       const w = Math.max(320, Math.floor(rect.width)), h = Math.max(180, Math.floor(rect.height));
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -2572,12 +2868,27 @@
 
     const isManual = new URLSearchParams(location.search).get('manual') === '1';
     function loop(now) {
-      requestAnimationFrame(loop);
+      if (document.hidden || stageSkipped) { mainRaf = 0; return; }
+      mainRaf = requestAnimationFrame(loop);
       renderFrame(Math.min((now - lastT)*0.001, 0.05));
       lastT = now;
     }
-    if (!isManual) requestAnimationFrame(loop);
-    window.__UNIVERSAL_STUDIO__ = { renderFrame, loadPresetScene, showCamPreview, hideCamPreview, switchTab, switchGen3dEngine, CAM_CATALOG };
+    function syncRenderLoop() {
+      if (isManual) return;
+      if (document.hidden || stageSkipped) {
+        if (mainRaf) { cancelAnimationFrame(mainRaf); mainRaf = 0; }
+      } else if (!mainRaf) {
+        lastT = performance.now();
+        mainRaf = requestAnimationFrame(loop);
+      }
+    }
+    document.addEventListener('visibilitychange', syncRenderLoop);
+    dz.addEventListener('contentvisibilityautostatechange', (e) => {
+      stageSkipped = Boolean(e.skipped);
+      syncRenderLoop();
+    });
+    if (!isManual) syncRenderLoop();
+    window.__UNIVERSAL_STUDIO__ = { renderFrame, loadPresetScene, showCamPreview, hideCamPreview, switchTab, switchGen3dEngine, parseGLB, CAM_CATALOG };
   })();
   </script>
 </body>

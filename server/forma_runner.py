@@ -63,6 +63,7 @@ def main() -> None:
     preview_path = out_dir / "forma_preview.png"
     svg_path = out_dir / "forma_blueprint.svg"
 
+    render_size = max(128, min(2048, int(args.render_size)))
     cmd = resolve_forma_cmd() + [
         "eval",
         "--scene",
@@ -71,7 +72,7 @@ def main() -> None:
         "--out", str(glb_path),
         "--render", str(preview_path),
         "--view", "quad",
-        "--size", str(args.render_size),
+        "--size", str(render_size),
         "--draw", str(svg_path),
         "--json",
         str(script_path),
@@ -84,7 +85,7 @@ def main() -> None:
             env["NPM_CONFIG_CACHE"] = str(cache_dir)
 
     print(f"[FORMA] Running: {' '.join(cmd)}", flush=True)
-    proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=120)
     if proc.stdout:
         print(proc.stdout.strip(), flush=True)
     if proc.stderr:

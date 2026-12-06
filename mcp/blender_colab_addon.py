@@ -9,14 +9,19 @@ bl_info = {
 }
 
 import contextlib
+import hmac
 import io
 import json
+import os
 import queue
 import socket
 import threading
 import traceback
 
 import bpy
+
+MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
+MCP_SHARED_TOKEN = os.environ.get("BLENDER_MCP_TOKEN", "").strip()
 
 _SERVER_SOCKET = None
 _SERVER_THREAD = None
@@ -44,21 +49,34 @@ def _timer_pump() -> float:
 def _handle_client(conn: socket.socket) -> None:
     try:
         conn.settimeout(10.0)
-        chunks: list[bytes] = []
+        buf = bytearray()
         req = None
         while True:
             data = conn.recv(65536)
             if not data:
                 break
-            chunks.append(data)
-            try:
-                req = json.loads(b"".join(chunks).decode("utf-8"))
-                break
-            except json.JSONDecodeError:
-                continue
+            buf.extend(data)
+            if len(buf) > MAX_PAYLOAD_BYTES:
+                raise ValueError(f"Payload exceeds {MAX_PAYLOAD_BYTES} bytes limit")
+            if b"\n" in data or buf.rstrip().endswith(b"}"):
+                try:
+                    req = json.loads(buf.decode("utf-8"))
+                    break
+                except json.JSONDecodeError:
+                    continue
 
+        if req is None and buf:
+            req = json.loads(buf.decode("utf-8"))
         if req is None:
             return
+
+        if MCP_SHARED_TOKEN:
+            supplied = str(req.get("token", ""))
+            if not supplied or not hmac.compare_digest(supplied, MCP_SHARED_TOKEN):
+                conn.sendall(
+                    (json.dumps({"status": "error", "message": "Unauthorized MCP bridge token"}) + "\n").encode("utf-8")
+                )
+                return
 
         cmd_type = req.get("type", "")
         params = req.get("params") or {}
@@ -73,7 +91,7 @@ def _handle_client(conn: socket.socket) -> None:
         conn.sendall((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
     except Exception as exc:
         with contextlib.suppress(Exception):
-            conn.sendall(json.dumps({"status": "error", "message": str(exc)}).encode("utf-8"))
+            conn.sendall((json.dumps({"status": "error", "message": str(exc)}) + "\n").encode("utf-8"))
     finally:
         with contextlib.suppress(Exception):
             conn.close()

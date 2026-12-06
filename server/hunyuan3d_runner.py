@@ -192,29 +192,40 @@ def _extract_foreground_mask(crop: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     halo_bg = rim2 & (((diff < 22.0) & (chroma < 12.0)) | is_floor_shadow)
     fg &= ~halo_bg
 
-    comp_visited = np.zeros((h, w), dtype=bool)
-    best_comp = []
-    ys_fg, xs_fg = np.where(fg)
-    for y0, x0 in zip(ys_fg.tolist(), xs_fg.tolist()):
-        if comp_visited[y0, x0]:
-            continue
-        comp = []
-        cq = deque([(y0, x0)])
-        comp_visited[y0, x0] = True
-        while cq:
-            cy, cx = cq.popleft()
-            comp.append((cy, cx))
-            for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
-                if 0 <= ny < h and 0 <= nx < w and fg[ny, nx] and not comp_visited[ny, nx]:
-                    comp_visited[ny, nx] = True
-                    cq.append((ny, nx))
-        if len(comp) > len(best_comp):
-            best_comp = comp
-
     clean_fg = np.zeros((h, w), dtype=bool)
-    if best_comp:
-        by, bx = zip(*best_comp)
-        clean_fg[by, bx] = True
+    try:
+        from scipy import ndimage as _ndi  # type: ignore
+
+        labeled, num_feat = _ndi.label(fg)
+        if num_feat > 0:
+            counts = np.bincount(labeled.ravel())
+            counts[0] = 0
+            best_label = int(np.argmax(counts))
+            if best_label > 0:
+                clean_fg = labeled == best_label
+    except Exception:
+        comp_visited = np.zeros((h, w), dtype=bool)
+        best_comp = []
+        ys_fg, xs_fg = np.where(fg)
+        for y0, x0 in zip(ys_fg.tolist(), xs_fg.tolist()):
+            if comp_visited[y0, x0]:
+                continue
+            comp = []
+            cq = deque([(y0, x0)])
+            comp_visited[y0, x0] = True
+            while cq:
+                cy, cx = cq.popleft()
+                comp.append((cy, cx))
+                for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                    if 0 <= ny < h and 0 <= nx < w and fg[ny, nx] and not comp_visited[ny, nx]:
+                        comp_visited[ny, nx] = True
+                        cq.append((ny, nx))
+            if len(comp) > len(best_comp):
+                best_comp = comp
+
+        if best_comp:
+            by, bx = zip(*best_comp)
+            clean_fg[by, bx] = True
 
     if not clean_fg.any():
         clean_fg[:] = True
@@ -229,8 +240,8 @@ def _extract_foreground_mask(crop: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def slice_turnaround_sheet(sheet_path: Path, views_dir: Path, side_view_key: str = "left") -> dict[str, Path]:
     views_dir.mkdir(parents=True, exist_ok=True)
-    im = Image.open(sheet_path).convert("RGB")
-    arr = np.asarray(im, dtype=np.float32)
+    with Image.open(sheet_path) as raw_im:
+        arr = np.asarray(raw_im.convert("RGB"), dtype=np.float32)
     slices = _detect_three_segments(arr)
     view_names = ("front", side_view_key, "back")
 
@@ -289,23 +300,27 @@ def slice_turnaround_sheet(sheet_path: Path, views_dir: Path, side_view_key: str
 
 
 def prepare_single_view(img_path: Path, out_path: Path) -> Path:
-    im = Image.open(img_path)
-    if im.mode != "RGBA":
-        rgb = im.convert("RGB")
-        _, alpha = _extract_foreground_mask(np.asarray(rgb, dtype=np.float32))
-        rgba_arr = np.dstack(
-            [
-                np.asarray(rgb, dtype=np.uint8),
-                np.clip(alpha * 255.0, 0, 255).astype(np.uint8),
-            ]
-        )
-        im = Image.fromarray(rgba_arr)
+    with Image.open(img_path) as raw_im:
+        if raw_im.mode != "RGBA":
+            rgb = raw_im.convert("RGB")
+            _, alpha = _extract_foreground_mask(np.asarray(rgb, dtype=np.float32))
+            rgba_arr = np.dstack(
+                [
+                    np.asarray(rgb, dtype=np.uint8),
+                    np.clip(alpha * 255.0, 0, 255).astype(np.uint8),
+                ]
+            )
+            im = Image.fromarray(rgba_arr)
+        else:
+            im = raw_im.copy()
     im.thumbnail((OUT_SIZE, OUT_SIZE), Image.Resampling.LANCZOS)
     canvas = Image.new("RGBA", (OUT_SIZE, OUT_SIZE), (0, 0, 0, 0))
     px = (OUT_SIZE - im.width) // 2
     py = (OUT_SIZE - im.height) // 2
     canvas.paste(im, (px, py))
     canvas.save(out_path)
+    im.close()
+    canvas.close()
     return out_path
 
 
@@ -362,62 +377,71 @@ def main() -> None:
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA GPU is required for Hunyuan3D inference.")
 
-    loaded_imgs = {k: Image.open(p) for k, p in view_paths.items()}
-    is_multiview = len(loaded_imgs) >= 2
+    loaded_imgs = {}
+    try:
+        for k, p in view_paths.items():
+            with Image.open(p) as im:
+                im.load()
+                loaded_imgs[k] = im.copy()
+        is_multiview = len(loaded_imgs) >= 2
 
-    print("[HY3D] PROGRESS 25 Hunyuan3D 形状モデルを読み込み中...", flush=True)
-    if is_multiview:
-        shape_pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
-            "tencent/Hunyuan3D-2mv",
-            subfolder="hunyuan3d-dit-v2-mv",
-            use_safetensors=True,
-            device="cuda",
-        )
-        shape_input = loaded_imgs
-    else:
-        shape_pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
-            "tencent/Hunyuan3D-2",
-            device="cuda",
-        )
-        shape_input = next(iter(loaded_imgs.values()))
+        print("[HY3D] PROGRESS 25 Hunyuan3D 形状モデルを読み込み中...", flush=True)
+        if is_multiview:
+            shape_pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
+                "tencent/Hunyuan3D-2mv",
+                subfolder="hunyuan3d-dit-v2-mv",
+                use_safetensors=True,
+                device="cuda",
+            )
+            shape_input = loaded_imgs
+        else:
+            shape_pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
+                "tencent/Hunyuan3D-2",
+                device="cuda",
+            )
+            shape_input = next(iter(loaded_imgs.values()))
 
-    print(f"[HY3D] PROGRESS 40 3Dジオメトリ生成中 (steps={args.steps}, octree={args.octree})...", flush=True)
-    raw_mesh = shape_pipe(
-        image=shape_input,
-        num_inference_steps=args.steps,
-        octree_resolution=args.octree,
-        num_chunks=args.num_chunks,
-        generator=torch.manual_seed(args.seed),
-        output_type="trimesh",
-    )[0]
+        print(f"[HY3D] PROGRESS 40 3Dジオメトリ生成中 (steps={args.steps}, octree={args.octree})...", flush=True)
+        raw_mesh = shape_pipe(
+            image=shape_input,
+            num_inference_steps=args.steps,
+            octree_resolution=args.octree,
+            num_chunks=args.num_chunks,
+            generator=torch.manual_seed(args.seed),
+            output_type="trimesh",
+        )[0]
 
-    raw_glb = out_dir / "model_raw.glb"
-    raw_mesh.export(str(raw_glb))
-    print(f"[HY3D] PROGRESS 60 メッシュ生成完了 ({len(raw_mesh.vertices)} verts)", flush=True)
+        raw_glb = out_dir / "model_raw.glb"
+        raw_mesh.export(str(raw_glb))
+        print(f"[HY3D] PROGRESS 60 メッシュ生成完了 ({len(raw_mesh.vertices)} verts)", flush=True)
 
-    del shape_pipe, raw_mesh, shape_input
-    gc.collect()
-    torch.cuda.empty_cache()
-
-    final_glb = raw_glb
-    if args.paint:
-        from hy3dgen.texgen import Hunyuan3DPaintPipeline
-
-        print("[HY3D] PROGRESS 70 Hunyuan3D-Paint テクスチャ生成中...", flush=True)
-        paint_pipe = Hunyuan3DPaintPipeline.from_pretrained("tencent/Hunyuan3D-2")
-        ref_key = "front" if "front" in loaded_imgs else next(iter(loaded_imgs.keys()))
-        mesh_for_paint = trimesh.load(str(raw_glb), force="mesh")
-        textured_mesh = paint_pipe(mesh_for_paint, image=loaded_imgs[ref_key])
-
-        textured_glb = out_dir / "model_textured.glb"
-        textured_mesh.export(str(textured_glb))
-        final_glb = textured_glb
-        del paint_pipe, mesh_for_paint, textured_mesh
+        del shape_pipe, raw_mesh, shape_input
         gc.collect()
         torch.cuda.empty_cache()
 
-    print(f"[HY3D] PROGRESS 90 3Dモデル生成完了: {final_glb.name}", flush=True)
-    print(f"[HY3D] DONE {final_glb}", flush=True)
+        final_glb = raw_glb
+        if args.paint:
+            from hy3dgen.texgen import Hunyuan3DPaintPipeline
+
+            print("[HY3D] PROGRESS 70 Hunyuan3D-Paint テクスチャ生成中...", flush=True)
+            paint_pipe = Hunyuan3DPaintPipeline.from_pretrained("tencent/Hunyuan3D-2")
+            ref_key = "front" if "front" in loaded_imgs else next(iter(loaded_imgs.keys()))
+            mesh_for_paint = trimesh.load(str(raw_glb), force="mesh")
+            textured_mesh = paint_pipe(mesh_for_paint, image=loaded_imgs[ref_key])
+
+            textured_glb = out_dir / "model_textured.glb"
+            textured_mesh.export(str(textured_glb))
+            final_glb = textured_glb
+            del paint_pipe, mesh_for_paint, textured_mesh
+            gc.collect()
+            torch.cuda.empty_cache()
+
+        print(f"[HY3D] PROGRESS 90 3Dモデル生成完了: {final_glb.name}", flush=True)
+        print(f"[HY3D] DONE {final_glb}", flush=True)
+    finally:
+        for im in loaded_imgs.values():
+            im.close()
+        loaded_imgs.clear()
 
 
 if __name__ == "__main__":

@@ -340,21 +340,25 @@ def setup_studio():
 
 def _load_rgba_array(path):
     img = bpy.data.images.load(path, check_existing=False)
-    w, h = img.size[0], img.size[1]
-    arr = np.empty(w * h * 4, dtype=np.float32)
-    img.pixels.foreach_get(arr)
-    bpy.data.images.remove(img)
-    return arr.reshape((h, w, 4))
+    try:
+        w, h = img.size[0], img.size[1]
+        arr = np.empty(w * h * 4, dtype=np.float32)
+        img.pixels.foreach_get(arr)
+        return arr.reshape((h, w, 4))
+    finally:
+        bpy.data.images.remove(img)
 
 
 def _save_rgba_array(arr, out_path):
     h, w, _ = arr.shape
     out_img = bpy.data.images.new("Tmp_Compose", width=w, height=h, alpha=True, float_buffer=False)
-    out_img.pixels.foreach_set(np.clip(arr, 0.0, 1.0).ravel())
-    out_img.filepath_raw = out_path
-    out_img.file_format = "PNG"
-    out_img.save()
-    bpy.data.images.remove(out_img)
+    try:
+        out_img.pixels.foreach_set(np.clip(arr, 0.0, 1.0).ravel())
+        out_img.filepath_raw = out_path
+        out_img.file_format = "PNG"
+        out_img.save()
+    finally:
+        bpy.data.images.remove(out_img)
 
 
 def stitch_turnaround_sheet(rendered_paths, out_path):

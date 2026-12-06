@@ -10,6 +10,8 @@ Universal 3D x MiniMax H3 + Blender Cycles OptiX One-Stop Studio Server for Goog
   - /api/shutdown_runtime: google.colab.runtime.unassign() による安全な L4 ランタイム終了
 """
 
+from __future__ import annotations
+
 import collections
 import hmac
 import json
@@ -43,6 +45,21 @@ FORMA_SCRIPT = Path(__file__).resolve().parent / "forma_runner.py"
 BLENDER_V5_SCRIPT = Path(__file__).resolve().parent / "blender_integrate_v5.py"
 STUDIO_API_TOKEN = os.environ.get("STUDIO_API_TOKEN", "").strip()
 GPU_LOCK = threading.Lock()
+JOBS_LOCK = threading.Lock()
+ACTIVE_PROCS_LOCK = threading.Lock()
+PROBE_CACHE_TTL_SEC = 30.0
+MAX_JOBS = 40
+JOB_TTL_SEC = 3 * 3600
+MAX_IMAGE_BYTES = 50 * 1024 * 1024
+MAX_MEDIA_BYTES = 350 * 1024 * 1024
+MAX_SCRIPT_CHARS = 200_000
+ALLOWED_ORIGINS = [
+    o.strip() for o in os.environ.get("STUDIO_CORS_ORIGINS", "").split(",") if o.strip()
+]
+
+
+class _UploadTooLargeError(Exception):
+    pass
 
 
 def _resolve_render_root() -> Path:
@@ -58,17 +75,227 @@ def _resolve_render_root() -> Path:
 RENDER_ROOT = _resolve_render_root()
 
 app = FastAPI(title="Universal 3D x MiniMax H3 & Blender Cycles Studio")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+if ALLOWED_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=ALLOWED_ORIGINS,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    try:
+        response = await call_next(request)
+    except _UploadTooLargeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=413)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
+    return response
+
+
 JOBS: dict[str, dict] = {}
+ACTIVE_PROCS: dict[str, subprocess.Popen] = {}
+_PROBE_CACHE: dict[str, tuple[float, object]] = {}
+_FILE_CACHE: dict[Path, tuple[tuple[int, int], object]] = {}
 
 
-def detect_gpu() -> str:
+def _cached_probe(key: str, fn):
+    now = time.monotonic()
+    hit = _PROBE_CACHE.get(key)
+    if hit is not None and (now - hit[0]) < PROBE_CACHE_TTL_SEC:
+        return hit[1]
+    val = fn()
+    _PROBE_CACHE[key] = (now, val)
+    return val
+
+
+def _read_cached_text(path: Path) -> str:
+    st = path.stat()
+    sig = (st.st_mtime_ns, st.st_size)
+    hit = _FILE_CACHE.get(path)
+    if hit is not None and hit[0] == sig:
+        return hit[1]  # type: ignore[return-value]
+    text = path.read_text(encoding="utf-8")
+    _FILE_CACHE[path] = (sig, text)
+    return text
+
+
+def _read_cached_json(path: Path):
+    st = path.stat()
+    sig = (st.st_mtime_ns, st.st_size)
+    cache_key = Path(f"{path}#json")
+    hit = _FILE_CACHE.get(cache_key)
+    if hit is not None and hit[0] == sig:
+        return hit[1]
+    data = json.loads(path.read_text(encoding="utf-8"))
+    _FILE_CACHE[cache_key] = (sig, data)
+    return data
+
+
+def _clamp_int(val, default: int, lo: int, hi: int) -> int:
+    try:
+        n = int(default if val is None or val == "" else val)
+    except (TypeError, ValueError):
+        n = default
+    return max(lo, min(hi, n))
+
+
+def _clamp_float(val, default: float, lo: float, hi: float) -> float:
+    try:
+        n = float(default if val is None or val == "" else val)
+    except (TypeError, ValueError):
+        n = default
+    if n != n or n in (float("inf"), float("-inf")):
+        return default
+    return max(lo, min(hi, n))
+
+
+def _safe_child_path(base: Path, *parts: str) -> Path | None:
+    try:
+        base_resolved = base.resolve()
+        clean_parts = [Path(p).name for p in parts if p]
+        if len(clean_parts) != len(parts):
+            return None
+        cand = base_resolved.joinpath(*clean_parts).resolve()
+        if not cand.is_relative_to(base_resolved):
+            return None
+        return cand
+    except Exception:
+        return None
+
+
+async def _read_upload_bounded(upload, max_bytes: int, label: str) -> bytes:
+    buf = bytearray()
+    while True:
+        chunk = await upload.read(65536)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            raise _UploadTooLargeError(
+                f"Uploaded '{label}' exceeds limit of {max_bytes // (1024 * 1024)} MB"
+            )
+    return bytes(buf)
+
+
+def _evict_old_jobs_locked(now: float) -> None:
+    expired_dirs: list[Path] = []
+    # Remove timed-out finished jobs first
+    for jid, info in list(JOBS.items()):
+        if info.get("state") in ("done", "error", "cancelled"):
+            if (now - float(info.get("created_at", now))) > JOB_TTL_SEC:
+                JOBS.pop(jid, None)
+                expired_dirs.append(RENDER_ROOT / jid)
+    # Enforce MAX_JOBS cap by evicting oldest finished jobs
+    if len(JOBS) > MAX_JOBS:
+        finished = sorted(
+            (
+                (float(info.get("created_at", now)), jid)
+                for jid, info in JOBS.items()
+                if info.get("state") in ("done", "error", "cancelled")
+            ),
+            key=lambda x: x[0],
+        )
+        for _, jid in finished[: max(0, len(JOBS) - MAX_JOBS)]:
+            JOBS.pop(jid, None)
+            expired_dirs.append(RENDER_ROOT / jid)
+    for d in expired_dirs:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _register_job(job_id: str, initial: dict) -> None:
+    now = time.time()
+    payload = dict(initial)
+    payload.setdefault("created_at", now)
+    with JOBS_LOCK:
+        JOBS[job_id] = payload
+        _evict_old_jobs_locked(now)
+
+
+def _update_job(job_id: str, **fields) -> None:
+    with JOBS_LOCK:
+        if job_id in JOBS:
+            JOBS[job_id].update(fields)
+
+
+def _get_job(job_id: str) -> dict | None:
+    with JOBS_LOCK:
+        item = JOBS.get(job_id)
+        return dict(item) if item is not None else None
+
+
+def _is_job_cancelled(job_id: str) -> bool:
+    with JOBS_LOCK:
+        item = JOBS.get(job_id)
+        return bool(item and item.get("cancelled"))
+
+
+def _stream_subprocess(
+    job_id: str,
+    cmd: list[str],
+    timeout_sec: int,
+    on_line=None,
+    log_tail: collections.deque[str] | None = None,
+) -> tuple[int, bool]:
+    """Run a subprocess with cancellation, line callback, wall-clock watchdog, and guaranteed cleanup."""
+    if _is_job_cancelled(job_id):
+        return -15, True
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+    timed_out = threading.Event()
+
+    def _on_timeout():
+        timed_out.set()
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+    timer = threading.Timer(float(timeout_sec), _on_timeout)
+    timer.daemon = True
+    timer.start()
+    with ACTIVE_PROCS_LOCK:
+        ACTIVE_PROCS[job_id] = proc
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            clean = line.rstrip()
+            if clean:
+                if log_tail is not None:
+                    log_tail.append(clean)
+                if on_line is not None:
+                    on_line(clean)
+        rc = proc.wait()
+        return rc, timed_out.is_set()
+    finally:
+        timer.cancel()
+        with ACTIVE_PROCS_LOCK:
+            if ACTIVE_PROCS.get(job_id) is proc:
+                ACTIVE_PROCS.pop(job_id, None)
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+        if proc.poll() is None:
+            try:
+                proc.kill()
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+
+
+def _probe_gpu() -> str:
     try:
         out = subprocess.check_output(
             ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
@@ -78,6 +305,10 @@ def detect_gpu() -> str:
         return out.splitlines()[0] if out else "NVIDIA GPU"
     except Exception:
         return "CPU"
+
+
+def detect_gpu() -> str:
+    return _cached_probe("gpu", _probe_gpu)  # type: ignore[return-value]
 
 
 def is_comfy_ready() -> bool:
@@ -102,7 +333,7 @@ def free_comfy_vram() -> None:
         pass
 
 
-def find_hunyuan3d_dir() -> str | None:
+def _probe_hunyuan3d_dir() -> str | None:
     candidates: list[str] = []
     env_dir = os.environ.get("HUNYUAN3D_DIR", "").strip()
     if env_dir:
@@ -118,7 +349,11 @@ def find_hunyuan3d_dir() -> str | None:
     return None
 
 
-def find_forma_cmd() -> list[str] | None:
+def find_hunyuan3d_dir() -> str | None:
+    return _cached_probe("hy3d_dir", _probe_hunyuan3d_dir)  # type: ignore[return-value]
+
+
+def _probe_forma_cmd() -> list[str] | None:
     env_bin = os.environ.get("FORMA_BIN", "").strip()
     if env_bin and Path(env_bin).exists():
         return [env_bin]
@@ -137,7 +372,11 @@ def find_forma_cmd() -> list[str] | None:
     return None
 
 
-def find_blender_bin() -> str | None:
+def find_forma_cmd() -> list[str] | None:
+    return _cached_probe("forma_cmd", _probe_forma_cmd)  # type: ignore[return-value]
+
+
+def _probe_blender_bin() -> str | None:
     candidates: list[str] = []
     env_bin = os.environ.get("BLENDER_BIN", "").strip()
     if env_bin:
@@ -153,7 +392,11 @@ def find_blender_bin() -> str | None:
     return None
 
 
-def get_blender_version(bin_path: str | None) -> str | None:
+def find_blender_bin() -> str | None:
+    return _cached_probe("blender_bin", _probe_blender_bin)  # type: ignore[return-value]
+
+
+def _probe_blender_version(bin_path: str | None) -> str | None:
     if not bin_path:
         return None
     try:
@@ -163,6 +406,12 @@ def get_blender_version(bin_path: str | None) -> str | None:
         return None
 
 
+def get_blender_version(bin_path: str | None) -> str | None:
+    if not bin_path:
+        return None
+    return _cached_probe(f"blender_ver:{bin_path}", lambda: _probe_blender_version(bin_path))  # type: ignore[return-value]
+
+
 def verify_auth(request: Request) -> JSONResponse | None:
     if not STUDIO_API_TOKEN:
         return None
@@ -170,6 +419,8 @@ def verify_auth(request: Request) -> JSONResponse | None:
     auth_header = request.headers.get("authorization", "")
     if auth_header.lower().startswith("bearer "):
         supplied = auth_header[7:].strip()
+    elif request.cookies.get("studio_session"):
+        supplied = request.cookies.get("studio_session", "").strip()
     elif "token" in request.query_params:
         supplied = request.query_params.get("token", "").strip()
     if supplied and hmac.compare_digest(supplied, STUDIO_API_TOKEN):
@@ -208,7 +459,7 @@ def resolve_video_spec(cfg: dict) -> tuple[int, int, int, int, int]:
         tier = "720p"
     gen_w, gen_h = ASPECT_SPECS[aspect]["gen"]
     target_w, target_h = ASPECT_SPECS[aspect][tier]
-    target_fps = int(cfg.get("fps", 24))
+    target_fps = _clamp_int(cfg.get("fps"), 24, 8, 60)
     if target_fps not in (24, 30, 60):
         target_fps = 24
     return gen_w, gen_h, target_w, target_h, target_fps
@@ -216,8 +467,8 @@ def resolve_video_spec(cfg: dict) -> tuple[int, int, int, int, int]:
 
 def resolve_blender_dimensions(cfg: dict) -> tuple[int, int]:
     """Return (width, height) override for Blender, or (0, 0) to keep .blend resolution."""
-    w = int(cfg.get("width") or 0)
-    h = int(cfg.get("height") or 0)
+    w = _clamp_int(cfg.get("width"), 0, 0, 4096)
+    h = _clamp_int(cfg.get("height"), 0, 0, 4096)
     if w > 0 and h > 0:
         return w, h
     aspect = str(cfg.get("aspect_ratio", "scene"))
@@ -254,11 +505,11 @@ def build_comfy_workflow(
     saved_vids: list[str],
     saved_auds: list[str],
 ) -> dict:
-    mode = cfg.get("mode", "ref2va").lower()
+    mode = str(cfg.get("mode", "ref2va") or "ref2va").lower()
     gen_w, gen_h, _, _, _ = resolve_video_spec(cfg)
-    frames = int(cfg.get("frames", 124))
-    steps = int(cfg.get("steps", 8))
-    prompt_text = cfg.get("prompt", "")
+    frames = _clamp_int(cfg.get("frames"), 124, 9, 241)
+    steps = _clamp_int(cfg.get("steps"), 8, 1, 50)
+    prompt_text = str(cfg.get("prompt", "") or "")[:4000]
 
     dit_kw = ["ref2va", "fl2va"] if mode == "ref2va" else ["fl2va", "ref2va"]
     dit_name = find_model("diffusion_models", dit_kw)
@@ -356,10 +607,21 @@ def build_comfy_workflow(
     return wf
 
 
-def run_comfy_job(job_id: str, wf: dict, prefix: str, target_w: int, target_h: int, target_fps: int):
+def run_comfy_job(
+    job_id: str,
+    wf: dict,
+    prefix: str,
+    target_w: int,
+    target_h: int,
+    target_fps: int,
+    uploaded_paths: list[Path] | None = None,
+):
     with GPU_LOCK:
         try:
-            JOBS[job_id]["message"] = "GPU準備中 (ComfyUI キュー投入)..."
+            if _is_job_cancelled(job_id):
+                _update_job(job_id, state="cancelled", message="キャンセルされました")
+                return
+            _update_job(job_id, message="GPU準備中 (ComfyUI キュー投入)...")
             req = urllib.request.Request(
                 f"{COMFY_URL}/prompt",
                 data=json.dumps({"prompt": wf}).encode("utf-8"),
@@ -369,17 +631,39 @@ def run_comfy_job(job_id: str, wf: dict, prefix: str, target_w: int, target_h: i
                 prompt_id = json.loads(resp.read().decode())["prompt_id"]
             poll_job(job_id, prompt_id, prefix, target_w, target_h, target_fps)
         except Exception as e:
-            JOBS[job_id].update({"state": "error", "error": str(e)})
+            _update_job(job_id, state="error", error=str(e))
+        finally:
+            for up in uploaded_paths or ():
+                try:
+                    up.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
 
 def poll_job(job_id: str, prompt_id: str, prefix: str, target_w: int, target_h: int, target_fps: int):
     t0 = time.time()
     try:
         while True:
+            if _is_job_cancelled(job_id):
+                try:
+                    req = urllib.request.Request(
+                        f"{COMFY_URL}/interrupt",
+                        data=b"{}",
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    urllib.request.urlopen(req, timeout=2.0)
+                except Exception:
+                    pass
+                _update_job(job_id, state="cancelled", message="キャンセルされました")
+                return
             time.sleep(2.5)
             el = time.time() - t0
-            JOBS[job_id]["progress"] = min(88, 30 + int(el / 2.4))
-            JOBS[job_id]["message"] = f"MiniMax H3 推論中... ({int(el)}秒経過)"
+            _update_job(
+                job_id,
+                progress=min(88, 30 + int(el / 2.4)),
+                message=f"MiniMax H3 推論中... ({int(el)}秒経過)",
+            )
 
             hist = json.loads(urllib.request.urlopen(f"{COMFY_URL}/history/{prompt_id}", timeout=5).read().decode())
             if prompt_id in hist:
@@ -395,21 +679,28 @@ def poll_job(job_id: str, prompt_id: str, prefix: str, target_w: int, target_h: 
                     if cands:
                         mp4 = cands[-1].name
                 if mp4:
-                    raw_path = COMFY_OUTPUT / Path(mp4).name
-                    JOBS[job_id]["progress"] = 94
-                    JOBS[job_id]["message"] = f"{target_w}×{target_h} / {target_fps}fps マスタリング中..."
+                    raw_path = _safe_child_path(COMFY_OUTPUT, mp4)
+                    if raw_path is None or not raw_path.is_file():
+                        _update_job(job_id, state="error", error="出力MP4パスが不正です。")
+                        return
+                    _update_job(
+                        job_id,
+                        progress=94,
+                        message=f"{target_w}×{target_h} / {target_fps}fps マスタリング中...",
+                    )
                     final_path = master_output_video(raw_path, target_w, target_h, target_fps)
-                    JOBS[job_id].update({
-                        "state": "done",
-                        "progress": 100,
-                        "message": f"生成完了 ({target_w}×{target_h} · {target_fps}fps)",
-                        "video_url": f"/api/output/{final_path.name}",
-                    })
+                    _update_job(
+                        job_id,
+                        state="done",
+                        progress=100,
+                        message=f"生成完了 ({target_w}×{target_h} · {target_fps}fps)",
+                        video_url=f"/api/output/{final_path.name}",
+                    )
                 else:
-                    JOBS[job_id].update({"state": "error", "error": "出力MP4が見つかりませんでした。"})
+                    _update_job(job_id, state="error", error="出力MP4が見つかりませんでした。")
                 return
     except Exception as e:
-        JOBS[job_id].update({"state": "error", "error": str(e)})
+        _update_job(job_id, state="error", error=str(e))
 
 
 def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Path, cfg: dict):
@@ -418,19 +709,24 @@ def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Pa
     if mode not in ("still", "animation"):
         mode = "still"
     engine = str(cfg.get("engine", "CYCLES")).upper()
+    if engine not in ("CYCLES", "BLENDER_EEVEE_NEXT"):
+        engine = "CYCLES"
     device = str(cfg.get("device", "OPTIX")).upper()
-    samples = max(1, int(cfg.get("samples", 128)))
+    if device not in ("OPTIX", "CUDA", "CPU"):
+        device = "OPTIX"
+    samples = _clamp_int(cfg.get("samples"), 128, 1, 2048)
     file_format = str(cfg.get("file_format", "PNG")).upper()
     if file_format not in ("PNG", "JPEG", "OPEN_EXR"):
         file_format = "PNG"
     denoise = 1 if cfg.get("denoise", True) else 0
-    camera = str(cfg.get("camera", "") or "")
-    fps = int(cfg.get("fps") or 0)
+    camera = str(cfg.get("camera", "") or "")[:128]
+    fps = _clamp_int(cfg.get("fps"), 0, 0, 120)
     w, h = resolve_blender_dimensions(cfg)
 
     cmd = [
         blender_bin,
         "--background",
+        "-Y",  # Disable Python auto-execution inside untrusted .blend files
         str(blend_path),
         "--python",
         str(BLENDER_SCRIPT),
@@ -448,11 +744,11 @@ def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Pa
     if fps > 0:
         cmd.extend(["--fps", str(fps)])
     if cfg.get("frame") is not None:
-        cmd.extend(["--frame", str(int(cfg["frame"]))])
+        cmd.extend(["--frame", str(_clamp_int(cfg.get("frame"), 1, 0, 100000))])
     if cfg.get("frame_start") is not None:
-        cmd.extend(["--frame-start", str(int(cfg["frame_start"]))])
+        cmd.extend(["--frame-start", str(_clamp_int(cfg.get("frame_start"), 1, 0, 100000))])
     if cfg.get("frame_end") is not None:
-        cmd.extend(["--frame-end", str(int(cfg["frame_end"]))])
+        cmd.extend(["--frame-end", str(_clamp_int(cfg.get("frame_end"), 60, 0, 100000))])
     if camera:
         cmd.extend(["--camera", camera])
 
@@ -460,56 +756,67 @@ def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Pa
     frame_start = cfg.get("frame_start")
     frame_end = cfg.get("frame_end")
     total_frames = (
-        max(1, int(frame_end) - int(frame_start) + 1)
+        max(1, _clamp_int(frame_end, 1, 0, 100000) - _clamp_int(frame_start, 1, 0, 100000) + 1)
         if mode == "animation" and frame_start is not None and frame_end is not None
         else None
     )
 
+    def _on_blender_line(clean: str) -> None:
+        m_fra = re.search(r"Fra:(\d+)", clean)
+        m_smp = re.search(r"Sample\s+(\d+)/(\d+)", clean)
+        if m_fra or m_smp:
+            cur_fra = int(m_fra.group(1)) if m_fra else None
+            if m_smp:
+                s_cur, s_tot = int(m_smp.group(1)), max(1, int(m_smp.group(2)))
+                if mode == "still":
+                    pct = min(92, 10 + int(82 * s_cur / s_tot))
+                elif total_frames and cur_fra is not None and frame_start is not None:
+                    f_idx = max(0, cur_fra - _clamp_int(frame_start, 1, 0, 100000))
+                    pct = min(92, 10 + int(82 * (f_idx + s_cur / s_tot) / total_frames))
+                else:
+                    st_now = _get_job(job_id) or {}
+                    pct = min(90, int(st_now.get("progress", 15)))
+                msg = (
+                    f"Frame {cur_fra} · Sample {s_cur}/{s_tot}"
+                    if cur_fra is not None
+                    else f"Sample {s_cur}/{s_tot}"
+                )
+                _update_job(job_id, progress=pct, message=msg)
+            elif cur_fra is not None:
+                _update_job(job_id, message=f"Rendering Frame {cur_fra}...")
+
     try:
         with GPU_LOCK:
+            if _is_job_cancelled(job_id):
+                _update_job(job_id, state="cancelled", message="キャンセルされました")
+                return
             free_comfy_vram()
-            JOBS[job_id]["message"] = f"Blender ({engine}/{device}) レンダリング開始..."
-            proc = subprocess.Popen(
+            _update_job(job_id, message=f"Blender ({engine}/{device}) レンダリング開始...")
+            rc, timed_out = _stream_subprocess(
+                job_id,
                 cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                errors="replace",
+                timeout_sec=3600,
+                on_line=_on_blender_line,
+                log_tail=log_tail,
             )
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                clean = line.rstrip()
-                if clean:
-                    log_tail.append(clean)
-                m_fra = re.search(r"Fra:(\d+)", clean)
-                m_smp = re.search(r"Sample\s+(\d+)/(\d+)", clean)
-                if m_fra or m_smp:
-                    cur_fra = int(m_fra.group(1)) if m_fra else None
-                    if m_smp:
-                        s_cur, s_tot = int(m_smp.group(1)), max(1, int(m_smp.group(2)))
-                        if mode == "still":
-                            pct = min(92, 10 + int(82 * s_cur / s_tot))
-                        elif total_frames and cur_fra is not None and frame_start is not None:
-                            f_idx = max(0, cur_fra - int(frame_start))
-                            pct = min(92, 10 + int(82 * (f_idx + s_cur / s_tot) / total_frames))
-                        else:
-                            pct = min(90, JOBS[job_id].get("progress", 15))
-                        JOBS[job_id]["progress"] = pct
-                        JOBS[job_id]["message"] = (
-                            f"Frame {cur_fra} · Sample {s_cur}/{s_tot}"
-                            if cur_fra is not None
-                            else f"Sample {s_cur}/{s_tot}"
-                        )
-                    elif cur_fra is not None:
-                        JOBS[job_id]["message"] = f"Rendering Frame {cur_fra}..."
-
-            rc = proc.wait()
+        if _is_job_cancelled(job_id):
+            _update_job(job_id, state="cancelled", message="キャンセルされました", log_tail=list(log_tail))
+            return
+        if timed_out:
+            _update_job(
+                job_id,
+                state="error",
+                error="Blender render timed out after 3600s",
+                log_tail=list(log_tail),
+            )
+            return
         if rc != 0:
-            JOBS[job_id].update({
-                "state": "error",
-                "error": f"Blender exited with code {rc}",
-                "log_tail": list(log_tail),
-            })
+            _update_job(
+                job_id,
+                state="error",
+                error=f"Blender exited with code {rc}",
+                log_tail=list(log_tail),
+            )
             return
 
         if mode == "still":
@@ -517,57 +824,65 @@ def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Pa
             if not cands:
                 cands = sorted(p for p in out_dir.iterdir() if p.is_file())
             if not cands:
-                JOBS[job_id].update({
-                    "state": "error",
-                    "error": "レンダリング画像が見つかりませんでした。",
-                    "log_tail": list(log_tail),
-                })
+                _update_job(
+                    job_id,
+                    state="error",
+                    error="レンダリング画像が見つかりませんでした。",
+                    log_tail=list(log_tail),
+                )
                 return
             out_file = cands[0]
-            JOBS[job_id].update({
-                "state": "done",
-                "progress": 100,
-                "message": f"Blender レンダリング完了 ({out_file.name})",
-                "output_url": f"/api/render_output/{job_id}/{out_file.name}",
-                "output_filename": out_file.name,
-                "log_tail": list(log_tail),
-            })
+            _update_job(
+                job_id,
+                state="done",
+                progress=100,
+                message=f"Blender レンダリング完了 ({out_file.name})",
+                output_url=f"/api/render_output/{job_id}/{out_file.name}",
+                output_filename=out_file.name,
+                log_tail=list(log_tail),
+            )
         else:
             if file_format == "OPEN_EXR":
                 exrs = sorted(out_dir.glob("frame_*.exr"))
                 if not exrs:
-                    JOBS[job_id].update({
-                        "state": "error",
-                        "error": "EXR 連番フレームが見つかりませんでした。",
-                        "log_tail": list(log_tail),
-                    })
+                    _update_job(
+                        job_id,
+                        state="error",
+                        error="EXR 連番フレームが見つかりませんでした。",
+                        log_tail=list(log_tail),
+                    )
                     return
                 zip_path = out_dir / "render_frames_exr.zip"
                 with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     for fp in exrs:
                         zf.write(fp, fp.name)
-                JOBS[job_id].update({
-                    "state": "done",
-                    "progress": 100,
-                    "message": f"EXR アニメーション完了 ({len(exrs)} frames)",
-                    "output_url": f"/api/render_output/{job_id}/{zip_path.name}",
-                    "output_filename": zip_path.name,
-                    "log_tail": list(log_tail),
-                })
+                _update_job(
+                    job_id,
+                    state="done",
+                    progress=100,
+                    message=f"EXR アニメーション完了 ({len(exrs)} frames)",
+                    output_url=f"/api/render_output/{job_id}/{zip_path.name}",
+                    output_filename=zip_path.name,
+                    log_tail=list(log_tail),
+                )
             else:
                 ext = "jpg" if file_format == "JPEG" else "png"
                 frames_list = sorted(out_dir.glob(f"frame_*.{ext}"))
                 if not frames_list:
-                    JOBS[job_id].update({
-                        "state": "error",
-                        "error": f"{ext.upper()} 連番フレームが見つかりませんでした。",
-                        "log_tail": list(log_tail),
-                    })
+                    _update_job(
+                        job_id,
+                        state="error",
+                        error=f"{ext.upper()} 連番フレームが見つかりませんでした。",
+                        log_tail=list(log_tail),
+                    )
                     return
                 out_mp4 = out_dir / "render_animation.mp4"
                 enc_fps = fps if fps > 0 else 24
-                JOBS[job_id]["progress"] = 95
-                JOBS[job_id]["message"] = f"MP4 エンコード中 ({len(frames_list)} frames @ {enc_fps}fps)..."
+                _update_job(
+                    job_id,
+                    progress=95,
+                    message=f"MP4 エンコード中 ({len(frames_list)} frames @ {enc_fps}fps)...",
+                )
                 subprocess.run(
                     [
                         "ffmpeg", "-y",
@@ -581,28 +896,45 @@ def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Pa
                     check=True,
                 )
                 url = f"/api/render_output/{job_id}/{out_mp4.name}"
-                JOBS[job_id].update({
-                    "state": "done",
-                    "progress": 100,
-                    "message": f"Blender アニメーション完了 ({len(frames_list)} frames @ {enc_fps}fps)",
-                    "output_url": url,
-                    "video_url": url,
-                    "output_filename": out_mp4.name,
-                    "log_tail": list(log_tail),
-                })
+                _update_job(
+                    job_id,
+                    state="done",
+                    progress=100,
+                    message=f"Blender アニメーション完了 ({len(frames_list)} frames @ {enc_fps}fps)",
+                    output_url=url,
+                    video_url=url,
+                    output_filename=out_mp4.name,
+                    log_tail=list(log_tail),
+                )
     except Exception as exc:
-        JOBS[job_id].update({
-            "state": "error",
-            "error": str(exc),
-            "log_tail": list(log_tail),
-        })
+        _update_job(
+            job_id,
+            state="error",
+            error=str(exc),
+            log_tail=list(log_tail),
+        )
     finally:
         blend_path.unlink(missing_ok=True)
 
 
 @app.get("/", response_class=HTMLResponse)
-def index():
-    return STUDIO_HTML.read_text(encoding="utf-8")
+def index(request: Request):
+    resp = HTMLResponse(_read_cached_text(STUDIO_HTML))
+    token_q = request.query_params.get("token", "").strip()
+    if STUDIO_API_TOKEN and token_q and hmac.compare_digest(token_q, STUDIO_API_TOKEN):
+        is_https = (
+            request.url.scheme == "https"
+            or request.headers.get("x-forwarded-proto", "").lower() == "https"
+        )
+        resp.set_cookie(
+            key="studio_session",
+            value=STUDIO_API_TOKEN,
+            httponly=True,
+            samesite="lax",
+            secure=is_https,
+            path="/",
+        )
+    return resp
 
 
 @app.get("/api/health")
@@ -624,14 +956,20 @@ def health():
 def camera_presets():
     if not CAMERA_PRESETS_PATH.is_file():
         return JSONResponse({"error": "camera_presets.json not found"}, status_code=404)
-    return JSONResponse(json.loads(CAMERA_PRESETS_PATH.read_text(encoding="utf-8")))
+    return JSONResponse(
+        _read_cached_json(CAMERA_PRESETS_PATH),
+        headers={"Cache-Control": "public, max-age=300"},
+    )
 
 
 @app.get("/api/forma_presets")
 def forma_presets():
     if not FORMA_PRESETS_PATH.is_file():
         return JSONResponse({"error": "forma_presets.json not found"}, status_code=404)
-    return JSONResponse(json.loads(FORMA_PRESETS_PATH.read_text(encoding="utf-8")))
+    return JSONResponse(
+        _read_cached_json(FORMA_PRESETS_PATH),
+        headers={"Cache-Control": "public, max-age=300"},
+    )
 
 
 @app.post("/api/generate")
@@ -642,43 +980,58 @@ async def generate(request: Request):
 
     COMFY_INPUT.mkdir(parents=True, exist_ok=True)
     form = await request.form()
-    cfg = json.loads(str(form.get("config", "{}")))
+    try:
+        cfg = json.loads(str(form.get("config", "{}") or "{}"))
+    except json.JSONDecodeError as exc:
+        return JSONResponse({"error": f"Invalid config JSON: {exc}"}, status_code=400)
     gen_w, gen_h, target_w, target_h, target_fps = resolve_video_spec(cfg)
 
     imgs, vids, auds = [], [], []
-    for key, val in form.multi_items():
-        if key == "config" or not hasattr(val, "read"):
-            continue
-        raw = await val.read()
-        orig = Path(val.filename or f"{key}.bin").name
-        if key.startswith("ref_image_"):
-            dst = COMFY_INPUT / f"{uuid.uuid4().hex[:8]}_{orig}"
-            dst.write_bytes(raw)
-            imgs.append(dst.name)
-        elif key.startswith("ref_video_"):
-            tmp = COMFY_INPUT / f"raw_{uuid.uuid4().hex[:8]}_{orig}"
-            tmp.write_bytes(raw)
-            out_name = f"ref_24fps_{uuid.uuid4().hex[:8]}.mp4"
-            out_path = COMFY_INPUT / out_name
-            subprocess.run([
-                "ffmpeg", "-y", "-i", str(tmp), "-t", "5.0",
-                "-vf", f"scale={gen_w}:{gen_h}:force_original_aspect_ratio=decrease,pad={gen_w}:{gen_h}:(ow-iw)/2:(oh-ih)/2,fps=24",
-                "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-an", str(out_path),
-            ], check=True)
-            tmp.unlink(missing_ok=True)
-            vids.append(out_name)
-        elif key.startswith("ref_audio_"):
-            dst = COMFY_INPUT / f"{uuid.uuid4().hex[:8]}_{orig}"
-            dst.write_bytes(raw)
-            auds.append(dst.name)
+    uploaded_paths: list[Path] = []
+    try:
+        for key, val in form.multi_items():
+            if key == "config" or not hasattr(val, "read"):
+                continue
+            limit = MAX_IMAGE_BYTES if key.startswith("ref_image_") else MAX_MEDIA_BYTES
+            raw = await _read_upload_bounded(val, limit, key)
+            orig = Path(val.filename or f"{key}.bin").name
+            if key.startswith("ref_image_"):
+                dst = COMFY_INPUT / f"{uuid.uuid4().hex[:8]}_{orig}"
+                dst.write_bytes(raw)
+                imgs.append(dst.name)
+                uploaded_paths.append(dst)
+            elif key.startswith("ref_video_"):
+                tmp = COMFY_INPUT / f"raw_{uuid.uuid4().hex[:8]}_{orig}"
+                tmp.write_bytes(raw)
+                out_name = f"ref_24fps_{uuid.uuid4().hex[:8]}.mp4"
+                out_path = COMFY_INPUT / out_name
+                try:
+                    subprocess.run([
+                        "ffmpeg", "-y", "-i", str(tmp), "-t", "5.0",
+                        "-vf", f"scale={gen_w}:{gen_h}:force_original_aspect_ratio=decrease,pad={gen_w}:{gen_h}:(ow-iw)/2:(oh-ih)/2,fps=24",
+                        "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-an", str(out_path),
+                    ], check=True)
+                finally:
+                    tmp.unlink(missing_ok=True)
+                vids.append(out_name)
+                uploaded_paths.append(out_path)
+            elif key.startswith("ref_audio_"):
+                dst = COMFY_INPUT / f"{uuid.uuid4().hex[:8]}_{orig}"
+                dst.write_bytes(raw)
+                auds.append(dst.name)
+                uploaded_paths.append(dst)
+    except _UploadTooLargeError as exc:
+        for p in uploaded_paths:
+            p.unlink(missing_ok=True)
+        return JSONResponse({"error": str(exc)}, status_code=413)
 
     wf = build_comfy_workflow(cfg, imgs, vids, auds)
     job_id = uuid.uuid4().hex[:10]
-    mode = cfg.get("mode", "ref2va").lower()
-    JOBS[job_id] = {"state": "running", "progress": 20, "message": "ComfyUI キュー待機中..."}
+    mode = str(cfg.get("mode", "ref2va") or "ref2va").lower()
+    _register_job(job_id, {"state": "running", "progress": 20, "message": "ComfyUI キュー待機中..."})
     threading.Thread(
         target=run_comfy_job,
-        args=(job_id, wf, f"h3_{mode}", target_w, target_h, target_fps),
+        args=(job_id, wf, f"h3_{mode}", target_w, target_h, target_fps, uploaded_paths),
         daemon=True,
     ).start()
     return {"job_id": job_id}
@@ -695,16 +1048,19 @@ def run_hy3d_multiview_job(
 ):
     out_dir.mkdir(parents=True, exist_ok=True)
     log_tail: collections.deque[str] = collections.deque(maxlen=50)
+    side_key = str(cfg.get("side_view_key", "left") or "left").lower()
+    if side_key not in ("left", "right"):
+        side_key = "left"
     cmd = [
         sys.executable,
         str(HY3D_SCRIPT),
         "--out-dir", str(out_dir),
         "--hy3d-dir", hy3d_dir,
-        "--side-view-key", str(cfg.get("side_view_key", "left") or "left"),
-        "--octree", str(int(cfg.get("octree_resolution", 380) or 380)),
-        "--steps", str(int(cfg.get("steps", 35) or 35)),
-        "--num-chunks", str(int(cfg.get("num_chunks", 20000) or 20000)),
-        "--seed", str(int(cfg.get("seed", 42) or 42)),
+        "--side-view-key", side_key,
+        "--octree", str(_clamp_int(cfg.get("octree_resolution"), 380, 128, 512)),
+        "--steps", str(_clamp_int(cfg.get("steps"), 35, 1, 60)),
+        "--num-chunks", str(_clamp_int(cfg.get("num_chunks"), 20000, 1000, 100000)),
+        "--seed", str(_clamp_int(cfg.get("seed"), 42, 0, 2**31 - 1)),
         "--paint", "1" if cfg.get("paint_textures", True) else "0",
     ]
     if "turnaround_sheet" in saved_inputs:
@@ -714,55 +1070,61 @@ def run_hy3d_multiview_job(
             if k in saved_inputs:
                 cmd.extend([f"--{k}", str(saved_inputs[k])])
 
+    final_glb_box: list[Path | None] = [None]
+
+    def _on_hy3d_line(clean: str) -> None:
+        if clean.startswith("[HY3D] PROGRESS "):
+            parts = clean.split(" ", 3)
+            if len(parts) >= 4:
+                try:
+                    _update_job(job_id, progress=_clamp_int(parts[2], 10, 0, 99), message=parts[3])
+                except ValueError:
+                    _update_job(job_id, message=parts[3])
+        elif clean.startswith("[HY3D] DONE "):
+            final_glb_box[0] = Path(clean.split("[HY3D] DONE ", 1)[1].strip())
+
     try:
         with GPU_LOCK:
+            if _is_job_cancelled(job_id):
+                _update_job(job_id, state="cancelled", message="キャンセルされました")
+                return
             free_comfy_vram()
-            JOBS[job_id]["message"] = "Hunyuan3D-2mv 3D生成を開始..."
-            proc = subprocess.Popen(
+            _update_job(job_id, message="Hunyuan3D-2mv 3D生成を開始...")
+            rc, timed_out = _stream_subprocess(
+                job_id,
                 cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                errors="replace",
+                timeout_sec=1800,
+                on_line=_on_hy3d_line,
+                log_tail=log_tail,
             )
-            assert proc.stdout is not None
-            final_glb_path = None
-            for line in proc.stdout:
-                clean = line.rstrip()
-                if not clean:
-                    continue
-                log_tail.append(clean)
-                if clean.startswith("[HY3D] PROGRESS "):
-                    parts = clean.split(" ", 3)
-                    if len(parts) >= 4:
-                        try:
-                            JOBS[job_id]["progress"] = int(parts[2])
-                        except ValueError:
-                            pass
-                        JOBS[job_id]["message"] = parts[3]
-                elif clean.startswith("[HY3D] DONE "):
-                    final_glb_path = Path(clean.split("[HY3D] DONE ", 1)[1].strip())
-
-            rc = proc.wait()
+            if _is_job_cancelled(job_id):
+                _update_job(job_id, state="cancelled", message="キャンセルされました", log_tail=list(log_tail))
+                return
+            if timed_out:
+                _update_job(job_id, state="error", error="Hunyuan3D timed out after 1800s", log_tail=list(log_tail))
+                return
             if rc != 0:
-                JOBS[job_id].update({
-                    "state": "error",
-                    "error": f"Hunyuan3D worker exited with code {rc}",
-                    "log_tail": list(log_tail),
-                })
+                _update_job(
+                    job_id,
+                    state="error",
+                    error=f"Hunyuan3D worker exited with code {rc}",
+                    log_tail=list(log_tail),
+                )
                 return
 
+            final_glb_path = final_glb_box[0]
             if final_glb_path is None or not final_glb_path.is_file():
                 tex_cand = out_dir / "model_textured.glb"
                 raw_cand = out_dir / "model_raw.glb"
                 final_glb_path = tex_cand if tex_cand.is_file() else raw_cand
 
             if not final_glb_path.is_file():
-                JOBS[job_id].update({
-                    "state": "error",
-                    "error": "生成された GLB ファイルが見つかりませんでした。",
-                    "log_tail": list(log_tail),
-                })
+                _update_job(
+                    job_id,
+                    state="error",
+                    error="生成された GLB ファイルが見つかりませんでした。",
+                    log_tail=list(log_tail),
+                )
                 return
 
             integrate_blender = bool(cfg.get("integrate_blender", True))
@@ -771,44 +1133,37 @@ def run_hy3d_multiview_job(
             video_path = out_dir / "turntable.mp4"
 
             if integrate_blender and blender_bin and BLENDER_V5_SCRIPT.is_file():
-                JOBS[job_id]["progress"] = 86
-                JOBS[job_id]["message"] = "Blender 5.3 Cycles OptiX で統合 & スタジオ描画中..."
+                _update_job(job_id, progress=86, message="Blender 5.3 Cycles OptiX で統合 & スタジオ描画中...")
                 b_cmd = [
                     blender_bin,
                     "--background",
+                    "-Y",
                     "--factory-startup",
                     "--python", str(BLENDER_V5_SCRIPT),
                     "--",
                     "--glb", str(final_glb_path),
                     "--out-blend", str(blend_path),
                     "--out-dir", str(out_dir),
-                    "--samples", str(int(cfg.get("render_samples", 64) or 64)),
-                    "--video-samples", str(int(cfg.get("video_samples", 32) or 32)),
-                    "--video-frames", str(int(cfg.get("video_frames", 60) or 60)),
-                    "--yaw-deg", str(float(cfg.get("yaw_deg", 0.0) or 0.0)),
+                    "--samples", str(_clamp_int(cfg.get("render_samples"), 64, 1, 512)),
+                    "--video-samples", str(_clamp_int(cfg.get("video_samples"), 32, 1, 256)),
+                    "--video-frames", str(_clamp_int(cfg.get("video_frames"), 60, 4, 240)),
+                    "--yaw-deg", str(_clamp_float(cfg.get("yaw_deg"), 0.0, -360.0, 360.0)),
                     "--backend", "OPTIX",
                 ]
                 if cfg.get("render_video", False):
                     b_cmd.append("--render-video")
-                b_proc = subprocess.Popen(
+                b_rc, b_timeout = _stream_subprocess(
+                    job_id,
                     b_cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    errors="replace",
+                    timeout_sec=1800,
+                    log_tail=log_tail,
                 )
-                assert b_proc.stdout is not None
-                for bline in b_proc.stdout:
-                    bclean = bline.rstrip()
-                    if bclean:
-                        log_tail.append(bclean)
-                b_rc = b_proc.wait()
-                if b_rc != 0:
-                    JOBS[job_id].update({
-                        "state": "error",
-                        "error": f"Blender V5 integration exited with code {b_rc}",
-                        "log_tail": list(log_tail),
-                    })
+                if _is_job_cancelled(job_id):
+                    _update_job(job_id, state="cancelled", message="キャンセルされました", log_tail=list(log_tail))
+                    return
+                if b_timeout or b_rc != 0:
+                    err_msg = "Blender V5 integration timed out" if b_timeout else f"Blender V5 integration exited with code {b_rc}"
+                    _update_job(job_id, state="error", error=err_msg, log_tail=list(log_tail))
                     return
 
         files_map = {
@@ -835,13 +1190,9 @@ def run_hy3d_multiview_job(
             res_payload["turnaround_url"] = f"/api/render_output/{job_id}/{turnaround_path.name}"
         if video_path.is_file():
             res_payload["video_url"] = f"/api/render_output/{job_id}/{video_path.name}"
-        JOBS[job_id].update(res_payload)
+        _update_job(job_id, **res_payload)
     except Exception as exc:
-        JOBS[job_id].update({
-            "state": "error",
-            "error": str(exc),
-            "log_tail": list(log_tail),
-        })
+        _update_job(job_id, state="error", error=str(exc), log_tail=list(log_tail))
     finally:
         shutil.rmtree(in_dir, ignore_errors=True)
 
@@ -873,15 +1224,21 @@ async def generate_3d_multiview(request: Request):
     out_dir.mkdir(parents=True, exist_ok=True)
 
     saved_inputs: dict[str, Path] = {}
-    for field_name in ("turnaround_sheet", "front", "left", "right", "back"):
-        item = form.get(field_name)
-        if item is not None and hasattr(item, "read"):
-            raw = await item.read()
-            if raw:
-                ext = Path(item.filename or f"{field_name}.png").suffix or ".png"
-                dst = in_dir / f"{field_name}{ext}"
-                dst.write_bytes(raw)
-                saved_inputs[field_name] = dst
+    try:
+        for field_name in ("turnaround_sheet", "front", "left", "right", "back"):
+            item = form.get(field_name)
+            if item is not None and hasattr(item, "read"):
+                raw = await _read_upload_bounded(item, MAX_IMAGE_BYTES, field_name)
+                if raw:
+                    ext = Path(item.filename or f"{field_name}.png").suffix or ".png"
+                    if len(ext) > 10 or not ext.startswith("."):
+                        ext = ".png"
+                    dst = in_dir / f"{field_name}{ext}"
+                    dst.write_bytes(raw)
+                    saved_inputs[field_name] = dst
+    except _UploadTooLargeError as exc:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        return JSONResponse({"error": str(exc)}, status_code=413)
 
     if not saved_inputs:
         shutil.rmtree(job_dir, ignore_errors=True)
@@ -890,7 +1247,7 @@ async def generate_3d_multiview(request: Request):
             status_code=400,
         )
 
-    JOBS[job_id] = {"state": "running", "progress": 5, "message": "入力画像を Colab L4 で受信しました"}
+    _register_job(job_id, {"state": "running", "progress": 5, "message": "入力画像を Colab L4 で受信しました"})
     threading.Thread(
         target=run_hy3d_multiview_job,
         args=(job_id, hy3d_dir, find_blender_bin(), in_dir, out_dir, saved_inputs, cfg),
@@ -910,6 +1267,9 @@ def run_forma_job(
     out_dir.mkdir(parents=True, exist_ok=True)
     log_tail: collections.deque[str] = collections.deque(maxlen=40)
     safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(cfg.get("name", "model_forma"))).strip("_") or "model_forma"
+    unit = str(cfg.get("unit", "m") or "m").lower()
+    if unit not in ("m", "cm", "mm", "um", "in", "ft"):
+        unit = "m"
     cmd = [
         sys.executable,
         str(FORMA_SCRIPT),
@@ -917,47 +1277,50 @@ def run_forma_job(
         "--out-dir", str(out_dir),
         "--name", safe_name,
         "--strict", "1" if cfg.get("strict", True) else "0",
-        "--render-size", str(int(cfg.get("render_size", 640) or 640)),
-        "--unit", str(cfg.get("unit", "m") or "m"),
+        "--render-size", str(_clamp_int(cfg.get("render_size"), 640, 128, 2048)),
+        "--unit", unit,
     ]
+    forma_report_box: list[dict | None] = [None]
+
+    def _on_forma_line(clean: str) -> None:
+        if clean.startswith("{") and "\"ok\"" in clean:
+            try:
+                forma_report_box[0] = json.loads(clean)
+            except Exception:
+                pass
+
     try:
-        JOBS[job_id]["progress"] = 25
-        JOBS[job_id]["message"] = "Forma B-Rep 水密ジオメトリを評価中 (Zero-GPU)..."
-        proc = subprocess.Popen(
+        _update_job(job_id, progress=25, message="Forma B-Rep 水密ジオメトリを評価中 (Zero-GPU)...")
+        rc, timed_out = _stream_subprocess(
+            job_id,
             cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
+            timeout_sec=180,
+            on_line=_on_forma_line,
+            log_tail=log_tail,
         )
-        assert proc.stdout is not None
-        forma_report = None
-        for line in proc.stdout:
-            clean = line.rstrip()
-            if not clean:
-                continue
-            log_tail.append(clean)
-            if clean.startswith("{") and "\"ok\"" in clean:
-                try:
-                    forma_report = json.loads(clean)
-                except Exception:
-                    pass
-        rc = proc.wait()
+        if _is_job_cancelled(job_id):
+            _update_job(job_id, state="cancelled", message="キャンセルされました", log_tail=list(log_tail))
+            return
+        if timed_out:
+            _update_job(job_id, state="error", error="Forma evaluation timed out after 180s", log_tail=list(log_tail))
+            return
         if rc != 0:
-            JOBS[job_id].update({
-                "state": "error",
-                "error": f"Forma exited with code {rc}",
-                "log_tail": list(log_tail),
-            })
+            _update_job(
+                job_id,
+                state="error",
+                error=f"Forma exited with code {rc}",
+                log_tail=list(log_tail),
+            )
             return
 
         glb_path = out_dir / f"{safe_name}.glb"
         if not glb_path.is_file():
-            JOBS[job_id].update({
-                "state": "error",
-                "error": "Forma GLB output not found.",
-                "log_tail": list(log_tail),
-            })
+            _update_job(
+                job_id,
+                state="error",
+                error="Forma GLB output not found.",
+                log_tail=list(log_tail),
+            )
             return
 
         integrate_blender = bool(cfg.get("integrate_blender", False))
@@ -967,45 +1330,41 @@ def run_forma_job(
 
         if integrate_blender and blender_bin and BLENDER_V5_SCRIPT.is_file():
             with GPU_LOCK:
+                if _is_job_cancelled(job_id):
+                    _update_job(job_id, state="cancelled", message="キャンセルされました", log_tail=list(log_tail))
+                    return
                 free_comfy_vram()
-                JOBS[job_id]["progress"] = 70
-                JOBS[job_id]["message"] = "Blender 5.3 Cycles OptiX で統合中..."
+                _update_job(job_id, progress=70, message="Blender 5.3 Cycles OptiX で統合中...")
                 b_cmd = [
                     blender_bin,
                     "--background",
+                    "-Y",
                     "--factory-startup",
                     "--python", str(BLENDER_V5_SCRIPT),
                     "--",
                     "--glb", str(glb_path),
                     "--out-blend", str(blend_path),
                     "--out-dir", str(out_dir),
-                    "--samples", str(int(cfg.get("render_samples", 64) or 64)),
-                    "--video-samples", str(int(cfg.get("video_samples", 32) or 32)),
-                    "--video-frames", str(int(cfg.get("video_frames", 60) or 60)),
-                    "--yaw-deg", str(float(cfg.get("yaw_deg", 0.0) or 0.0)),
+                    "--samples", str(_clamp_int(cfg.get("render_samples"), 64, 1, 512)),
+                    "--video-samples", str(_clamp_int(cfg.get("video_samples"), 32, 1, 256)),
+                    "--video-frames", str(_clamp_int(cfg.get("video_frames"), 60, 4, 240)),
+                    "--yaw-deg", str(_clamp_float(cfg.get("yaw_deg"), 0.0, -360.0, 360.0)),
                     "--backend", "OPTIX",
                 ]
                 if cfg.get("render_video", False):
                     b_cmd.append("--render-video")
-                b_proc = subprocess.Popen(
+                b_rc, b_timeout = _stream_subprocess(
+                    job_id,
                     b_cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    errors="replace",
+                    timeout_sec=1800,
+                    log_tail=log_tail,
                 )
-                assert b_proc.stdout is not None
-                for bline in b_proc.stdout:
-                    bclean = bline.rstrip()
-                    if bclean:
-                        log_tail.append(bclean)
-                b_rc = b_proc.wait()
-                if b_rc != 0:
-                    JOBS[job_id].update({
-                        "state": "error",
-                        "error": f"Blender V5 integration exited with code {b_rc}",
-                        "log_tail": list(log_tail),
-                    })
+                if _is_job_cancelled(job_id):
+                    _update_job(job_id, state="cancelled", message="キャンセルされました", log_tail=list(log_tail))
+                    return
+                if b_timeout or b_rc != 0:
+                    err_msg = "Blender V5 integration timed out" if b_timeout else f"Blender V5 integration exited with code {b_rc}"
+                    _update_job(job_id, state="error", error=err_msg, log_tail=list(log_tail))
                     return
 
         files_map = {
@@ -1023,8 +1382,8 @@ def run_forma_job(
             "files": files_map,
             "log_tail": list(log_tail),
         }
-        if forma_report is not None:
-            res_payload["forma_report"] = forma_report
+        if forma_report_box[0] is not None:
+            res_payload["forma_report"] = forma_report_box[0]
         preview_path = out_dir / "forma_preview.png"
         svg_path = out_dir / "forma_blueprint.svg"
         if preview_path.is_file():
@@ -1037,13 +1396,9 @@ def run_forma_job(
             res_payload["turnaround_url"] = f"/api/render_output/{job_id}/{turnaround_path.name}"
         if video_path.is_file():
             res_payload["video_url"] = f"/api/render_output/{job_id}/{video_path.name}"
-        JOBS[job_id].update(res_payload)
+        _update_job(job_id, **res_payload)
     except Exception as exc:
-        JOBS[job_id].update({
-            "state": "error",
-            "error": str(exc),
-            "log_tail": list(log_tail),
-        })
+        _update_job(job_id, state="error", error=str(exc), log_tail=list(log_tail))
     finally:
         shutil.rmtree(in_dir, ignore_errors=True)
 
@@ -1062,14 +1417,22 @@ async def generate_forma(request: Request):
 
     ctype = (request.headers.get("content-type") or "").lower()
     if "application/json" in ctype:
-        cfg = await request.json()
+        try:
+            cfg = await request.json()
+        except Exception as exc:
+            return JSONResponse({"error": f"Invalid JSON: {exc}"}, status_code=400)
     else:
         form = await request.form()
-        cfg = json.loads(str(form.get("config", "{}") or "{}"))
+        try:
+            cfg = json.loads(str(form.get("config", "{}") or "{}"))
+        except json.JSONDecodeError as exc:
+            return JSONResponse({"error": f"Invalid config JSON: {exc}"}, status_code=400)
 
     script_text = str(cfg.get("script", "") or "").strip()
     if not script_text:
         return JSONResponse({"error": "Missing Forma-Pipe 'script' in request."}, status_code=400)
+    if len(script_text) > MAX_SCRIPT_CHARS:
+        return JSONResponse({"error": "Forma script exceeds 200KB limit."}, status_code=413)
 
     job_id = f"forma_{uuid.uuid4().hex[:10]}"
     job_dir = RENDER_ROOT / job_id
@@ -1080,7 +1443,7 @@ async def generate_forma(request: Request):
     script_path = in_dir / "input.forma"
     script_path.write_text(script_text, encoding="utf-8")
 
-    JOBS[job_id] = {"state": "running", "progress": 10, "message": "Forma-Pipe スクリプトを受信しました"}
+    _register_job(job_id, {"state": "running", "progress": 10, "message": "Forma-Pipe スクリプトを受信しました"})
     threading.Thread(
         target=run_forma_job,
         args=(job_id, find_blender_bin(), in_dir, out_dir, script_path, cfg),
@@ -1107,7 +1470,10 @@ async def render_blend(request: Request):
     if blend_item is None or not hasattr(blend_item, "read"):
         return JSONResponse({"error": "Missing blend_file in multipart form"}, status_code=400)
 
-    raw_blend = await blend_item.read()
+    try:
+        raw_blend = await _read_upload_bounded(blend_item, MAX_MEDIA_BYTES, "blend_file")
+    except _UploadTooLargeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=413)
     if not raw_blend:
         return JSONResponse({"error": "Uploaded blend_file is empty"}, status_code=400)
 
@@ -1124,11 +1490,14 @@ async def render_blend(request: Request):
     blend_path = job_dir / "input.blend"
     blend_path.write_bytes(raw_blend)
 
-    JOBS[job_id] = {
-        "state": "running",
-        "progress": 5,
-        "message": f"Blender シーンを受信しました ({len(raw_blend) / 1024:.1f} KB)",
-    }
+    _register_job(
+        job_id,
+        {
+            "state": "running",
+            "progress": 5,
+            "message": f"Blender シーンを受信しました ({len(raw_blend) / 1024:.1f} KB)",
+        },
+    )
     threading.Thread(
         target=run_blender_job,
         args=(job_id, blender_bin, blend_path, out_dir, cfg),
@@ -1142,7 +1511,30 @@ def status(job_id: str, request: Request):
     denied = verify_auth(request)
     if denied:
         return denied
-    return JOBS.get(job_id, {"state": "error", "error": "Unknown job_id"})
+    return _get_job(job_id) or {"state": "error", "error": "Unknown job_id"}
+
+
+@app.post("/api/cancel/{job_id}")
+def cancel_job(job_id: str, request: Request):
+    denied = verify_auth(request)
+    if denied:
+        return denied
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if job is None:
+            return JSONResponse({"error": "Unknown job_id"}, status_code=404)
+        job["cancelled"] = True
+        if job.get("state") == "running":
+            job["state"] = "cancelled"
+            job["message"] = "キャンセル要求を受信しました..."
+    with ACTIVE_PROCS_LOCK:
+        proc = ACTIVE_PROCS.get(job_id)
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    return {"status": "cancelling", "job_id": job_id}
 
 
 @app.get("/api/output/{filename}")
@@ -1150,8 +1542,8 @@ def get_output(filename: str, request: Request):
     denied = verify_auth(request)
     if denied:
         return denied
-    target = COMFY_OUTPUT / Path(filename).name
-    if not target.exists():
+    target = _safe_child_path(COMFY_OUTPUT, filename)
+    if target is None or not target.is_file():
         return JSONResponse({"error": "Not found"}, status_code=404)
     return FileResponse(str(target), media_type="video/mp4", filename=target.name)
 
@@ -1161,11 +1553,20 @@ def get_render_output(job_id: str, filename: str, request: Request):
     denied = verify_auth(request)
     if denied:
         return denied
-    target = RENDER_ROOT / Path(job_id).name / "out" / Path(filename).name
-    if not target.is_file():
+    target = _safe_child_path(RENDER_ROOT, job_id, "out", filename)
+    if target is None or not target.is_file():
         return JSONResponse({"error": "Not found"}, status_code=404)
     mime, _ = mimetypes.guess_type(target.name)
-    return FileResponse(str(target), media_type=mime or "application/octet-stream", filename=target.name)
+    headers = {}
+    if target.suffix.lower() == ".svg":
+        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        headers["Content-Disposition"] = f'attachment; filename="{target.name}"'
+    return FileResponse(
+        str(target),
+        media_type=mime or "application/octet-stream",
+        filename=target.name,
+        headers=headers or None,
+    )
 
 
 @app.post("/api/shutdown_runtime")
