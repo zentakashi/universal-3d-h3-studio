@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -499,6 +500,18 @@ def master_output_video(raw_mp4: Path, target_w: int, target_h: int, target_fps:
     return out_mp4
 
 
+def has_audio_stream(path: Path) -> bool:
+    """ffprobe で音声ストリームの有無を確認する (確認できない場合は False)。"""
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=30,
+        )
+        return bool(r.stdout.strip())
+    except Exception:
+        return False
+
+
 def build_comfy_workflow(
     cfg: dict,
     saved_imgs: list[str],
@@ -508,6 +521,8 @@ def build_comfy_workflow(
     mode = str(cfg.get("mode", "ref2va") or "ref2va").lower()
     gen_w, gen_h, _, _, _ = resolve_video_spec(cfg)
     frames = _clamp_int(cfg.get("frames"), 124, 9, 241)
+    # MiniMax H3 は 17k+5 フレームにスナップされるため、送信前に合わせておく
+    frames = max(22, min(243, ((frames - 5 + 8) // 17) * 17 + 5))
     steps = _clamp_int(cfg.get("steps"), 8, 1, 50)
     prompt_text = str(cfg.get("prompt", "") or "")[:4000]
 
@@ -520,7 +535,7 @@ def build_comfy_workflow(
 
     wf: dict[str, dict] = {
         "1": {"class_type": "UNETLoader", "inputs": {"unet_name": dit_name, "weight_dtype": "default"}},
-        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": te_name, "type": "minimax_h3"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": te_name, "type": "minimax"}},
         "3": {"class_type": "VAELoader", "inputs": {"vae_name": vvae_name}},
         "4": {"class_type": "VAELoader", "inputs": {"vae_name": avae_name}},
     }
@@ -537,12 +552,13 @@ def build_comfy_workflow(
     if mode == "ref2va":
         ref_inputs: dict = {
             "clip": ["2", 0],
-            "video_vae": ["3", 0],
+            "vae": ["3", 0],
             "audio_vae": ["4", 0],
             "prompt": prompt_text,
             "width": gen_w,
             "height": gen_h,
             "length": frames,
+            "ref_image_size": "match",
         }
         for idx, fn in enumerate(saved_imgs[:9]):
             wf[str(nid)] = {"class_type": "LoadImage", "inputs": {"image": fn}}
@@ -563,8 +579,7 @@ def build_comfy_workflow(
     else:
         fl_inputs: dict = {
             "clip": ["2", 0],
-            "video_vae": ["3", 0],
-            "audio_vae": ["4", 0],
+            "vae": ["3", 0],
             "prompt": prompt_text,
             "width": gen_w,
             "height": gen_h,
@@ -572,10 +587,10 @@ def build_comfy_workflow(
         }
         if mode == "fl2va" and len(saved_imgs) >= 1:
             wf["10"] = {"class_type": "LoadImage", "inputs": {"image": saved_imgs[0]}}
-            fl_inputs["start_image"] = ["10", 0]
+            fl_inputs["first_frame"] = ["10", 0]
         if mode == "fl2va" and len(saved_imgs) >= 2:
             wf["11"] = {"class_type": "LoadImage", "inputs": {"image": saved_imgs[1]}}
-            fl_inputs["end_image"] = ["11", 0]
+            fl_inputs["last_frame"] = ["11", 0]
         wf["30"] = {"class_type": "MiniMaxH3ImageToVideo", "inputs": fl_inputs}
 
     wf["31"] = {"class_type": "BasicGuider", "inputs": {"model": model_ref, "conditioning": ["30", 0]}}
@@ -593,10 +608,13 @@ def build_comfy_workflow(
         },
     }
     wf["36"] = {"class_type": "VAEDecode", "inputs": {"samples": ["35", 0], "vae": ["3", 0]}}
+    # 音声と映像は同じ AV latent で一緒にデノイズされるため、音声VAEで音声も復号して MP4 に多重化する
+    wf["38"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["35", 0], "vae": ["4", 0]}}
     wf["37"] = {
         "class_type": "VHS_VideoCombine",
         "inputs": {
             "images": ["36", 0],
+            "audio": ["38", 0],
             "frame_rate": 24,
             "loop_count": 0,
             "filename_prefix": f"h3_{mode}",
@@ -689,12 +707,15 @@ def poll_job(job_id: str, prompt_id: str, prefix: str, target_w: int, target_h: 
                         message=f"{target_w}×{target_h} / {target_fps}fps マスタリング中...",
                     )
                     final_path = master_output_video(raw_path, target_w, target_h, target_fps)
+                    audio_ok = has_audio_stream(final_path)
+                    audio_note = "音声あり" if audio_ok else "⚠ 音声トラックなし"
                     _update_job(
                         job_id,
                         state="done",
                         progress=100,
-                        message=f"生成完了 ({target_w}×{target_h} · {target_fps}fps)",
+                        message=f"生成完了 ({target_w}×{target_h} · {target_fps}fps · {audio_note})",
                         video_url=f"/api/output/{final_path.name}",
+                        has_audio=audio_ok,
                     )
                 else:
                     _update_job(job_id, state="error", error="出力MP4が見つかりませんでした。")
@@ -703,7 +724,17 @@ def poll_job(job_id: str, prompt_id: str, prefix: str, target_w: int, target_h: 
         _update_job(job_id, state="error", error=str(e))
 
 
-def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Path, cfg: dict):
+def run_blender_job(
+    job_id: str,
+    blender_bin: str,
+    blend_path: Path | None,
+    out_dir: Path,
+    cfg: dict,
+    model_path: Path | None = None,
+    camera_path_file: Path | None = None,
+):
+    """blend_path: .blend シーン / model_path: .glb・.obj を空シーンに読み込む場合 (どちらか一方)。
+    camera_path_file: Web UI ステージのカメラワーク JSON (指定時はそのカメラで描画)。"""
     out_dir.mkdir(parents=True, exist_ok=True)
     mode = str(cfg.get("mode", "still")).lower()
     if mode not in ("still", "animation"):
@@ -723,11 +754,13 @@ def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Pa
     fps = _clamp_int(cfg.get("fps"), 0, 0, 120)
     w, h = resolve_blender_dimensions(cfg)
 
-    cmd = [
-        blender_bin,
-        "--background",
-        "-Y",  # Disable Python auto-execution inside untrusted .blend files
-        str(blend_path),
+    cmd = [blender_bin, "--background"]
+    if model_path is not None:
+        cmd.append("--factory-startup")
+    cmd.append("-Y")  # Disable Python auto-execution inside untrusted .blend files
+    if model_path is None:
+        cmd.append(str(blend_path))
+    cmd.extend([
         "--python",
         str(BLENDER_SCRIPT),
         "--",
@@ -738,7 +771,19 @@ def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Pa
         "--samples", str(samples),
         "--file-format", file_format,
         "--denoise", str(denoise),
-    ]
+    ])
+    if model_path is not None:
+        cmd.extend(["--import-model", str(model_path)])
+    light = str(cfg.get("light", "") or "")
+    if light in ("nightNeon", "studio", "sunset", "daylight"):
+        cmd.extend(["--light", light])
+    if camera_path_file is not None:
+        cmd.extend(["--camera-path", str(camera_path_file)])
+        # カメラワークのキーフレームが 1..N を決めるため、明示のフレーム範囲は渡さない
+        cfg = {k: v for k, v in cfg.items() if k not in ("frame_start", "frame_end")}
+        if mode == "animation":
+            cfg["frame_start"] = 1
+            cfg["frame_end"] = int(cfg.get("_camera_frames", 1))
     if w > 0 and h > 0:
         cmd.extend(["--width", str(w), "--height", str(h)])
     if fps > 0:
@@ -749,7 +794,7 @@ def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Pa
         cmd.extend(["--frame-start", str(_clamp_int(cfg.get("frame_start"), 1, 0, 100000))])
     if cfg.get("frame_end") is not None:
         cmd.extend(["--frame-end", str(_clamp_int(cfg.get("frame_end"), 60, 0, 100000))])
-    if camera:
+    if camera and camera_path_file is None:
         cmd.extend(["--camera", camera])
 
     log_tail: collections.deque[str] = collections.deque(maxlen=40)
@@ -914,7 +959,9 @@ def run_blender_job(job_id: str, blender_bin: str, blend_path: Path, out_dir: Pa
             log_tail=list(log_tail),
         )
     finally:
-        blend_path.unlink(missing_ok=True)
+        for tmp in (blend_path, model_path, camera_path_file):
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -1452,6 +1499,50 @@ async def generate_forma(request: Request):
     return {"job_id": job_id}
 
 
+MAX_CAMERA_PATH_FRAMES = 2400
+ALLOWED_MODEL_EXTS = (".glb", ".obj")
+
+
+def sanitize_camera_path(raw) -> dict | None:
+    """Web UI から届いたカメラワーク (ステージ座標の pos/tgt/up/fov の配列) を検証して正規化する。"""
+    if not isinstance(raw, dict):
+        return None
+    frames_in = raw.get("frames")
+    if not isinstance(frames_in, list) or not frames_in:
+        return None
+    frames_out = []
+
+    def _vec3(v, default):
+        if not isinstance(v, (list, tuple)) or len(v) != 3:
+            return default
+        out = []
+        for x in v:
+            try:
+                fx = float(x)
+            except (TypeError, ValueError):
+                return default
+            if fx != fx or abs(fx) > 1e6:  # NaN / 異常値
+                return default
+            out.append(round(fx, 5))
+        return out
+
+    for fr in frames_in[:MAX_CAMERA_PATH_FRAMES]:
+        if not isinstance(fr, dict):
+            return None
+        pos = _vec3(fr.get("pos"), None)
+        tgt = _vec3(fr.get("tgt"), None)
+        if pos is None or tgt is None:
+            return None
+        frames_out.append({
+            "pos": pos,
+            "tgt": tgt,
+            "up": _vec3(fr.get("up"), [0.0, 1.0, 0.0]),
+            "fov": _clamp_float(fr.get("fov"), 46.0, 5.0, 120.0),
+        })
+    preset = re.sub(r"[^A-Za-z0-9_\-]", "", str(raw.get("preset", "custom")))[:40] or "custom"
+    return {"preset": preset, "frames": frames_out}
+
+
 @app.post("/api/render_blend")
 async def render_blend(request: Request):
     denied = verify_auth(request)
@@ -1467,40 +1558,77 @@ async def render_blend(request: Request):
 
     form = await request.form()
     blend_item = form.get("blend_file")
-    if blend_item is None or not hasattr(blend_item, "read"):
-        return JSONResponse({"error": "Missing blend_file in multipart form"}, status_code=400)
+    model_item = form.get("model_file")
+    has_blend = blend_item is not None and hasattr(blend_item, "read")
+    has_model = model_item is not None and hasattr(model_item, "read")
+    if not has_blend and not has_model:
+        return JSONResponse(
+            {"error": "Missing blend_file (.blend) or model_file (.glb/.obj) in multipart form"},
+            status_code=400,
+        )
+    model_ext = ""
+    if not has_blend:
+        model_ext = Path(str(getattr(model_item, "filename", "") or "")).suffix.lower()
+        if model_ext not in ALLOWED_MODEL_EXTS:
+            return JSONResponse({"error": "model_file must be .glb or .obj"}, status_code=400)
+    upload_item = blend_item if has_blend else model_item
+    upload_label = "blend_file" if has_blend else "model_file"
 
     try:
-        raw_blend = await _read_upload_bounded(blend_item, MAX_MEDIA_BYTES, "blend_file")
+        raw_blend = await _read_upload_bounded(upload_item, MAX_MEDIA_BYTES, upload_label)
     except _UploadTooLargeError as exc:
         return JSONResponse({"error": str(exc)}, status_code=413)
     if not raw_blend:
-        return JSONResponse({"error": "Uploaded blend_file is empty"}, status_code=400)
+        return JSONResponse({"error": f"Uploaded {upload_label} is empty"}, status_code=400)
 
     cfg_raw = form.get("config", "{}")
     try:
         cfg = json.loads(str(cfg_raw or "{}"))
     except json.JSONDecodeError as exc:
         return JSONResponse({"error": f"Invalid config JSON: {exc}"}, status_code=400)
+    if not isinstance(cfg, dict):
+        return JSONResponse({"error": "config must be a JSON object"}, status_code=400)
+
+    camera_path = None
+    if cfg.get("camera_path") is not None:
+        camera_path = sanitize_camera_path(cfg.get("camera_path"))
+        if camera_path is None:
+            return JSONResponse({"error": "Invalid camera_path"}, status_code=400)
+    cfg.pop("camera_path", None)
 
     job_id = f"blend_{uuid.uuid4().hex[:10]}"
     job_dir = RENDER_ROOT / job_id
     out_dir = job_dir / "out"
     job_dir.mkdir(parents=True, exist_ok=True)
-    blend_path = job_dir / "input.blend"
-    blend_path.write_bytes(raw_blend)
+    model_path: Path | None = None
+    if has_blend:
+        blend_path = job_dir / "input.blend"
+        blend_path.write_bytes(raw_blend)
+    else:
+        blend_path = None
+        model_path = job_dir / f"input_model{model_ext}"
+        model_path.write_bytes(raw_blend)
+    camera_path_file: Path | None = None
+    if camera_path is not None:
+        camera_path_file = job_dir / "camera_path.json"
+        camera_path_file.write_text(json.dumps(camera_path), encoding="utf-8")
+        cfg["_camera_frames"] = len(camera_path["frames"])
 
     _register_job(
         job_id,
         {
             "state": "running",
             "progress": 5,
-            "message": f"Blender シーンを受信しました ({len(raw_blend) / 1024:.1f} KB)",
+            "message": (
+                f"{'Blender シーン' if has_blend else '3D モデル'}を受信しました ({len(raw_blend) / 1024:.1f} KB)"
+                + (f" · カメラワーク {len(camera_path['frames'])} フレーム" if camera_path else "")
+            ),
         },
     )
     threading.Thread(
         target=run_blender_job,
         args=(job_id, blender_bin, blend_path, out_dir, cfg),
+        kwargs={"model_path": model_path, "camera_path_file": camera_path_file},
         daemon=True,
     ).start()
     return {"job_id": job_id}
