@@ -338,6 +338,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--num-chunks", type=int, default=20000)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--paint", type=int, choices=[0, 1], default=1)
+    p.add_argument("--paint-max-faces", type=int, default=40000, help="Max faces before UV unwrap/texturing")
     p.add_argument("--hy3d-dir", default=os.environ.get("HUNYUAN3D_DIR", "/content/Hunyuan3D-2"))
     p.add_argument("--slice-only", action="store_true", help="Only extract turnaround views and exit")
     return p.parse_args()
@@ -427,6 +428,22 @@ def main() -> None:
             paint_pipe = Hunyuan3DPaintPipeline.from_pretrained("tencent/Hunyuan3D-2")
             ref_key = "front" if "front" in loaded_imgs else next(iter(loaded_imgs.keys()))
             mesh_for_paint = trimesh.load(str(raw_glb), force="mesh")
+            # UV展開(xatlas)はCPU処理で、20万頂点超だと数十分かかり1800秒の制限を超えるため、
+            # 公式サンプルと同じく浮遊片・縮退面を除去し、面数を減らしてからテクスチャを焼く。
+            try:
+                from hy3dgen.shapegen import DegenerateFaceRemover, FaceReducer, FloaterRemover
+
+                n_before = len(mesh_for_paint.faces)
+                mesh_for_paint = FloaterRemover()(mesh_for_paint)
+                mesh_for_paint = DegenerateFaceRemover()(mesh_for_paint)
+                mesh_for_paint = FaceReducer()(mesh_for_paint, max_facenum=args.paint_max_faces)
+                print(
+                    f"[HY3D] PROGRESS 72 テクスチャ用にメッシュ最適化 ({n_before} → {len(mesh_for_paint.faces)} faces)",
+                    flush=True,
+                )
+            except Exception as exc:  # 最適化に失敗しても元メッシュでテクスチャ生成を続行
+                print(f"[HY3D] mesh cleanup skipped: {exc}", flush=True)
+            print("[HY3D] PROGRESS 75 UV展開とマルチビュー描画中...", flush=True)
             textured_mesh = paint_pipe(mesh_for_paint, image=loaded_imgs[ref_key])
 
             textured_glb = out_dir / "model_textured.glb"
