@@ -348,7 +348,7 @@
     /* Segmented Navigation Tabs */
     .m3-tabs {
       flex-shrink: 0;
-      display: grid; grid-template-columns: repeat(4, 1fr);
+      display: grid; grid-template-columns: repeat(5, 1fr);
       padding: 7px 7px;
       gap: 4px;
       background: var(--md-surface-container-low);
@@ -780,6 +780,7 @@
           <span id="media-count" class="m3-badge">0</span>
         </button>
         <button id="tabbtn-gen" data-tab="gen" type="button" class="tab-btn m3-tab" role="tab" aria-selected="false">3. H3動画</button>
+        <button id="tabbtn-blender" data-tab="blender" type="button" class="tab-btn m3-tab" role="tab" aria-selected="false">4. Blender書出</button>
       </nav>
 
       <div class="m3-body">
@@ -1075,6 +1076,134 @@
         </div>
 
         <!-- TAB 3: MiniMax H3 Generation -->
+        <!-- TAB 4: Blender Cycles Final Export (stage camera work -> keyframed camera) -->
+        <div id="tab-blender" class="tab-pane m3-pane hidden" role="tabpanel" aria-labelledby="tabbtn-blender">
+          <div class="m3-card">
+            <div class="m3-section-header">
+              <span class="m3-label" style="color:var(--md-on-surface)">描画するシーン</span>
+              <span id="bl-source-readout" class="m3-label mono">ステージ</span>
+            </div>
+            <div class="m3-grid-2" id="bl-source">
+              <button data-blsrc="stage" type="button" class="bl-src-btn m3-chip is-active">ステージのモデル</button>
+              <button data-blsrc="blend" type="button" class="bl-src-btn m3-chip">.blend ファイル</button>
+            </div>
+            <div id="bl-blend-row" class="hidden" style="display:flex; gap:8px; align-items:center;">
+              <input id="inp-bl-blend" type="file" accept=".blend" class="m3-input" style="flex:1; min-width:0;" />
+            </div>
+            <p id="bl-source-help" class="m3-helper">
+              「1. ステージ」に表示中のモデル（ドロップした <code>.glb</code>/<code>.obj</code>、3D生成の結果、組み込みシーン）を Blender の空シーンへ読み込み、床とライトを自動で用意します。
+            </p>
+          </div>
+
+          <div class="m3-card">
+            <div class="m3-section-header">
+              <span class="m3-label" style="color:var(--md-on-surface)">カメラワーク</span>
+              <span id="bl-cam-readout" class="m3-label" style="color:var(--md-accent-text)">360° オービット</span>
+            </div>
+            <label class="m3-check-row">
+              <input id="chk-bl-stagecam" type="checkbox" checked />
+              <span>ステージで選んだカメラワークを Blender カメラのキーフレームに変換する</span>
+            </label>
+            <label class="m3-check-row" id="bl-light-row">
+              <input id="chk-bl-light" type="checkbox" checked />
+              <span>ステージのライティング環境を反映する</span>
+            </label>
+            <p class="m3-helper">カメラワークは「1. ステージ」で切り替えます。静止画はステージに今映っている視点で、アニメーションはプリセット 1 周分（カスタム KF は登録順）を指定の長さで書き出します。オフにすると .blend 内のカメラを使います。</p>
+          </div>
+
+          <div class="m3-card">
+            <div class="m3-section-header">
+              <span class="m3-label" style="color:var(--md-on-surface)">出力</span>
+              <span id="bl-spec-readout" class="m3-label mono">1920×1080 · 24fps</span>
+            </div>
+            <div class="m3-grid-2" id="bl-modes">
+              <button data-blmode="animation" type="button" class="bl-mode-btn m3-chip is-active">アニメーション (MP4)</button>
+              <button data-blmode="still" type="button" class="bl-mode-btn m3-chip">静止画</button>
+            </div>
+            <div class="m3-grid-3">
+              <label class="m3-field-group">
+                <span class="m3-label">画面比率</span>
+                <select id="sel-bl-aspect" class="m3-select">
+                  <option value="16:9" selected>16:9</option>
+                  <option value="9:16">9:16</option>
+                  <option value="4:3">4:3</option>
+                  <option value="3:4">3:4</option>
+                  <option value="1:1">1:1</option>
+                </select>
+              </label>
+              <label class="m3-field-group">
+                <span class="m3-label">解像度</span>
+                <select id="sel-bl-res" class="m3-select">
+                  <option value="720p">720p</option>
+                  <option value="1080p" selected>1080p</option>
+                  <option value="4k">4K</option>
+                </select>
+              </label>
+              <label class="m3-field-group">
+                <span class="m3-label">サンプル数</span>
+                <select id="sel-bl-samples" class="m3-select">
+                  <option value="64">64 (下見)</option>
+                  <option value="128" selected>128 (標準)</option>
+                  <option value="256">256 (高品質)</option>
+                  <option value="512">512 (最終)</option>
+                </select>
+              </label>
+            </div>
+            <div class="m3-grid-3" id="bl-anim-row">
+              <label class="m3-field-group">
+                <span class="m3-label">長さ</span>
+                <select id="sel-bl-duration" class="m3-select">
+                  <option value="3">3 秒</option>
+                  <option value="5" selected>5 秒</option>
+                  <option value="8">8 秒</option>
+                  <option value="10">10 秒</option>
+                </select>
+              </label>
+              <label class="m3-field-group">
+                <span class="m3-label">フレームレート</span>
+                <select id="sel-bl-fps" class="m3-select">
+                  <option value="24" selected>24</option>
+                  <option value="30">30</option>
+                  <option value="60">60</option>
+                </select>
+              </label>
+              <label class="m3-field-group">
+                <span class="m3-label">デバイス</span>
+                <select id="sel-bl-device" class="m3-select">
+                  <option value="OPTIX" selected>OptiX</option>
+                  <option value="CUDA">CUDA</option>
+                </select>
+              </label>
+            </div>
+            <label class="m3-check-row">
+              <input id="chk-bl-denoise" type="checkbox" checked />
+              <span>デノイズ (OpenImageDenoise)</span>
+            </label>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <button id="btn-bl-render" type="button" class="m3-btn m3-btn-filled m3-btn-lg">
+              <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span>Blender Cycles で最終書き出し</span>
+            </button>
+
+            <div id="bl-prog-box" class="m3-card hidden">
+              <div class="m3-section-header">
+                <span id="bl-prog-msg" class="m3-label" role="status" aria-live="polite" style="color:var(--md-on-surface)">待機中...</span>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <span id="bl-prog-pct" class="m3-label mono">0%</span>
+                  <button id="bl-cancel-btn" type="button" class="m3-link-btn" style="color:var(--md-error);">キャンセル</button>
+                </div>
+              </div>
+              <div class="m3-progress-track">
+                <div id="bl-prog-bar" class="m3-progress-fill" style="width:0%"></div>
+              </div>
+            </div>
+
+            <div id="bl-out-box" class="m3-card hidden"></div>
+          </div>
+        </div>
+
         <div id="tab-gen" class="tab-pane m3-pane hidden" role="tabpanel" aria-labelledby="tabbtn-gen">
           <div class="m3-card">
             <div class="m3-section-header">
@@ -1315,6 +1444,8 @@
 
     // Mesh buffer builder (tracks & disposes GPU VBOs to avoid VRAM leaks)
     let sceneVAO = null, sceneVBOs = [], sceneVerts = 0, sceneRadius = 10, sceneCenter = [0, 2.5, 0];
+    // Blender 書き出し用: ステージに表示中のモデル本体 ({ blob, name })。組み込みシーンは OBJ に書き出して保持する
+    let stageModel = null;
 
     function uploadMesh(positions, normals, colors) {
       if (sceneVAO) { gl.deleteVertexArray(sceneVAO); sceneVAO = null; }
@@ -1414,6 +1545,17 @@
         document.getElementById('scene-badge').textContent = 'Scene: ジオメトリ・ギャラリー';
       }
       uploadMesh(new Float32Array(P), new Float32Array(N), new Float32Array(C));
+      stageModel = { blob: new Blob([trianglesToOBJ(P, C)], { type: 'text/plain' }), name: `stage_${kind}.obj` };
+    }
+
+    // 三角形配列 → 頂点カラー付き OBJ (Blender の OBJ インポーターは "v x y z r g b" を色属性として読む)
+    function trianglesToOBJ(P, C) {
+      const lines = ['# Universal 3D Studio stage scene'];
+      for (let i = 0; i < P.length; i += 3) {
+        lines.push(`v ${P[i].toFixed(4)} ${P[i+1].toFixed(4)} ${P[i+2].toFixed(4)} ${C[i].toFixed(3)} ${C[i+1].toFixed(3)} ${C[i+2].toFixed(3)}`);
+      }
+      for (let t = 1; t + 2 <= P.length / 3; t += 3) lines.push(`f ${t} ${t+1} ${t+2}`);
+      return lines.join('\n') + '\n';
     }
 
     // Built-in Lightweight .OBJ & Binary .GLB Parser (so ANY 3D model works zero-dependency!)
@@ -1590,6 +1732,7 @@
         if (ext === 'obj') parseOBJ(await file.text());
         else if (ext === 'glb') parseGLB(await file.arrayBuffer());
         else throw new Error('.glb または .obj を指定してください');
+        stageModel = { blob: file, name: file.name };
         document.getElementById('scene-badge').textContent = `3D: ${file.name}`;
         showToast(`3Dモデルを読み込みました: ${file.name}`);
       } catch (e) {
@@ -1912,6 +2055,7 @@
       stage: document.getElementById('tab-stage'),
       media: document.getElementById('tab-media'),
       gen: document.getElementById('tab-gen'),
+      blender: document.getElementById('tab-blender'),
     };
     function switchTab(k) {
       if (!tabPanes[k]) k = 'stage';
@@ -2433,6 +2577,7 @@
       gen: { ctrl: null, jobId: null },
       hy3d: { ctrl: null, jobId: null },
       forma: { ctrl: null, jobId: null },
+      blender: { ctrl: null, jobId: null },
     };
 
     function abortStudioJob(kind, msgEl) {
@@ -2459,6 +2604,7 @@
     document.getElementById('gen-cancel-btn').addEventListener('click', () => abortStudioJob('gen', document.getElementById('prog-msg')));
     document.getElementById('hy3d-cancel-btn').addEventListener('click', () => abortStudioJob('hy3d', document.getElementById('hy3d-prog-msg')));
     document.getElementById('forma-cancel-btn').addEventListener('click', () => abortStudioJob('forma', document.getElementById('forma-prog-msg')));
+    document.getElementById('bl-cancel-btn').addEventListener('click', () => abortStudioJob('blender', document.getElementById('bl-prog-msg')));
 
     document.getElementById('btn-generate').addEventListener('click', async () => {
       const btn = document.getElementById('btn-generate');
@@ -2497,7 +2643,11 @@
           if (st.state === 'done') {
             const mediaSrc = safeHref(withToken(st.video_url));
             oBox.classList.remove('hidden');
-            oBox.innerHTML = `<div style="font-size:10.8px; font-weight:700; color:var(--md-primary);">生成完了（${escHtml(curAspect)} · ${escHtml(curRes)} · ${escHtml(curFps)}fps + ステレオ音声）</div>
+            const audioNote = st.has_audio === false
+              ? '<div style="font-size:10.5px; color:var(--md-error);">⚠ 出力に音声トラックがありません（ComfyUI 側の音声 VAE / ノード構成を確認してください）</div>'
+              : '';
+            oBox.innerHTML = `<div style="font-size:10.8px; font-weight:700; color:var(--md-primary);">生成完了（${escHtml(curAspect)} · ${escHtml(curRes)} · ${escHtml(curFps)}fps${st.has_audio === false ? '' : ' + ステレオ音声'}）</div>
+              ${audioNote}
               <video src="${mediaSrc}" controls autoplay loop style="width:100%; border-radius:6px; background:#000;"></video>
               <a href="${mediaSrc}" download class="m3-btn m3-btn-filled m3-btn-sm" rel="noopener noreferrer" style="text-decoration:none; width:100%;">MP4 をダウンロード</a>`;
             break;
@@ -2510,6 +2660,185 @@
       } finally {
         btn.disabled = false;
         activeJobs.gen.ctrl = null; activeJobs.gen.jobId = null;
+      }
+    });
+
+    // =========================================================================
+    // 4a. Blender Cycles 最終書き出し (ステージのカメラワーク → Blender カメラのキーフレーム)
+    // =========================================================================
+    let blSource = 'stage', blMode = 'animation';
+    const BL_ASPECT = { '16:9': { '720p': [1280, 720], '1080p': [1920, 1080], '4k': [3840, 2160] },
+                        '9:16': { '720p': [720, 1280], '1080p': [1080, 1920], '4k': [2160, 3840] },
+                        '4:3':  { '720p': [960, 720],  '1080p': [1440, 1080], '4k': [2880, 2160] },
+                        '3:4':  { '720p': [720, 960],  '1080p': [1080, 1440], '4k': [2160, 2880] },
+                        '1:1':  { '720p': [720, 720],  '1080p': [1080, 1080], '4k': [2160, 2160] } };
+
+    // ステージと同じ式で、現在のカメラ (手動オービット含む) の pos/tgt/up/fov を求める
+    function stageCameraPose(mode, tSec, useManual) {
+      if (useManual) {
+        const pos = [target[0]+Math.sin(yaw)*Math.cos(pitch)*dist, Math.max(0.5, target[1]+Math.sin(pitch)*dist), target[2]+Math.cos(yaw)*Math.cos(pitch)*dist];
+        return { pos, tgt: [...target], up: [0, 1, 0], fov: 46 };
+      }
+      const ev = evalCamFor(mode, tSec);
+      return { pos: ev.pos, tgt: ev.tgt, up: applyRollUp(ev.pos, ev.tgt, ev.up || [0, 1, 0], ev.roll || 0), fov: ev.fov || 46 };
+    }
+
+    // ステージの縦画角はキャンバス全高に対するもの。出力されるのはオレンジの枠 (updateViewfinder と同じ計算) の範囲なので、
+    // 枠の高さ / キャンバス高 の比で縦画角を絞り、Blender の構図をステージの枠内と一致させる
+    function viewfinderFovScale(ratio) {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const padX = 28, padY = 86;
+      const maxW = Math.max(120, rect.width - padX * 2);
+      const maxH = Math.max(120, rect.height - padY * 2);
+      let fw = maxW, fh = fw / ratio;
+      if (fh > maxH) { fh = maxH; fw = fh * ratio; }
+      return Math.min(1, fh / Math.max(1, rect.height));
+    }
+    function withFrameFov(pose, k) {
+      const fov = 2 * Math.atan(Math.tan((pose.fov * Math.PI / 180) / 2) * k) * 180 / Math.PI;
+      return { ...pose, fov: Number(fov.toFixed(3)) };
+    }
+
+    function buildCameraPath(mode, frameCount, k = 1) {
+      if (mode === 'custom' && customKFs.length < 2) throw new Error('カスタム KF は 2 点以上登録してください（ステージで「+ 現在視点を追加」）');
+      const frames = [];
+      for (let i = 0; i < frameCount; i++) {
+        // プリセットは 10 秒で 1 周。終端 (t=10) は周期で 0 に戻るため直前で止める
+        const tSec = frameCount > 1 ? (i / (frameCount - 1)) * 9.999 : 0;
+        frames.push(withFrameFov(stageCameraPose(mode, tSec, false), k));
+      }
+      return { preset: mode, frames };
+    }
+
+    function updateBlenderUI() {
+      const [w, h] = BL_ASPECT[document.getElementById('sel-bl-aspect').value][document.getElementById('sel-bl-res').value];
+      const fps = document.getElementById('sel-bl-fps').value;
+      const dur = document.getElementById('sel-bl-duration').value;
+      document.getElementById('bl-spec-readout').textContent = blMode === 'still' ? `${w}×${h} · 静止画` : `${w}×${h} · ${fps}fps · ${dur}秒`;
+      document.getElementById('bl-anim-row').querySelectorAll('select').forEach(el => {
+        if (el.id !== 'sel-bl-device') el.disabled = blMode === 'still';
+      });
+      document.getElementById('bl-blend-row').classList.toggle('hidden', blSource !== 'blend');
+      document.getElementById('bl-light-row').classList.toggle('hidden', blSource !== 'stage');
+      document.getElementById('bl-source-help').classList.toggle('hidden', blSource !== 'stage');
+      const srcName = blSource === 'stage'
+        ? (stageModel?.name || 'ステージ')
+        : (document.getElementById('inp-bl-blend').files?.[0]?.name || '.blend 未選択');
+      document.getElementById('bl-source-readout').textContent = srcName;
+      const useCam = document.getElementById('chk-bl-stagecam').checked;
+      const camLbl = useCam
+        ? (blMode === 'still' && manualCam ? '手動オービット (現在の視点)' : (CAM_MAP[camMode]?.label || camMode))
+        : '.blend のカメラ';
+      document.getElementById('bl-cam-readout').textContent = camLbl;
+    }
+    document.querySelectorAll('.bl-src-btn').forEach(b => b.addEventListener('click', () => {
+      blSource = b.dataset.blsrc; toggleGroup('.bl-src-btn', b); updateBlenderUI();
+    }));
+    document.querySelectorAll('.bl-mode-btn').forEach(b => b.addEventListener('click', () => {
+      blMode = b.dataset.blmode; toggleGroup('.bl-mode-btn', b); updateBlenderUI();
+    }));
+    ['sel-bl-aspect', 'sel-bl-res', 'sel-bl-fps', 'sel-bl-duration', 'inp-bl-blend', 'chk-bl-stagecam']
+      .forEach(id => document.getElementById(id).addEventListener('change', updateBlenderUI));
+    document.getElementById('tabbtn-blender').addEventListener('click', () => {
+      // H3 タブの画面比率を初期値として引き継ぐ
+      const asp = document.getElementById('sel-bl-aspect');
+      if (!asp.dataset.touched && BL_ASPECT[curAspect]) asp.value = curAspect;
+      updateBlenderUI();
+    });
+    document.getElementById('sel-bl-aspect').addEventListener('change', e => { e.target.dataset.touched = '1'; });
+    updateBlenderUI();
+
+    document.getElementById('btn-bl-render').addEventListener('click', async () => {
+      const btn = document.getElementById('btn-bl-render');
+      if (btn.disabled) return;
+      const pBox = document.getElementById('bl-prog-box'), pMsg = document.getElementById('bl-prog-msg'),
+            pPct = document.getElementById('bl-prog-pct'), pBar = document.getElementById('bl-prog-bar'),
+            oBox = document.getElementById('bl-out-box');
+      pBox.classList.remove('hidden');
+      if (!backendOK) {
+        pMsg.textContent = 'Colab L4 サーバー未接続です。「3. H3動画」タブの「Colab L4 接続」で接続してください。';
+        pPct.textContent = '--'; pBar.style.width = '0%';
+        return;
+      }
+      const ctrl = new AbortController();
+      activeJobs.blender.ctrl = ctrl; activeJobs.blender.jobId = null;
+      btn.disabled = true;
+      try {
+        oBox.classList.add('hidden');
+        const aspect = document.getElementById('sel-bl-aspect').value;
+        const tier = document.getElementById('sel-bl-res').value;
+        const fps = Number(document.getElementById('sel-bl-fps').value);
+        const duration = Number(document.getElementById('sel-bl-duration').value);
+        const useStageCam = document.getElementById('chk-bl-stagecam').checked;
+        const cfg = {
+          mode: blMode,
+          engine: 'CYCLES',
+          device: document.getElementById('sel-bl-device').value,
+          samples: Number(document.getElementById('sel-bl-samples').value),
+          denoise: document.getElementById('chk-bl-denoise').checked,
+          file_format: 'PNG',
+          aspect_ratio: aspect,
+          resolution_tier: tier,
+          fps,
+        };
+        if (blSource === 'stage' && document.getElementById('chk-bl-light').checked) cfg.light = curLight;
+        if (useStageCam) {
+          const [ow, oh] = BL_ASPECT[aspect][tier];
+          const k = viewfinderFovScale(ow / oh);
+          cfg.camera_path = blMode === 'still'
+            ? { preset: manualCam ? 'manual' : camMode, frames: [withFrameFov(stageCameraPose(camMode, seqT, manualCam), k)] }
+            : buildCameraPath(camMode, Math.max(2, Math.round(duration * fps)), k);
+        }
+
+        const fd = new FormData();
+        if (blSource === 'stage') {
+          if (!stageModel) throw new Error('ステージにモデルがありません');
+          if (!useStageCam) throw new Error('ステージのモデルにはカメラが無いため、カメラワークの変換をオンにしてください');
+          fd.append('model_file', stageModel.blob, stageModel.name);
+        } else {
+          const bf = document.getElementById('inp-bl-blend').files?.[0];
+          if (!bf) throw new Error('.blend ファイルを選択してください');
+          fd.append('blend_file', bf, bf.name);
+        }
+        fd.append('config', JSON.stringify(cfg));
+
+        pMsg.textContent = 'シーンとカメラワークを Colab L4 へ送信中...'; pPct.textContent = '5%'; pBar.style.width = '5%';
+        const res = await fetch(`${backendBase}/api/render_blend`, { method: 'POST', headers: authHeaders(), body: fd, signal: ctrl.signal });
+        if (!res.ok) throw new Error(await res.text());
+        const job = await res.json();
+        activeJobs.blender.jobId = job.job_id;
+
+        while (!ctrl.signal.aborted) {
+          await sleepAbortable(3000, ctrl.signal);
+          const stRes = await fetch(`${backendBase}/api/status/${encodeURIComponent(job.job_id)}`, { headers: authHeaders(), signal: ctrl.signal });
+          if (!stRes.ok) throw new Error(await stRes.text());
+          const st = await stRes.json();
+          const pct = Number(st.progress || 10);
+          pMsg.textContent = st.message || 'Blender レンダリング中...';
+          pPct.textContent = `${pct}%`; pBar.style.width = `${pct}%`;
+          if (st.state === 'done') {
+            const src = safeHref(withToken(st.output_url));
+            const isVideo = Boolean(st.video_url);
+            const media = isVideo
+              ? `<video src="${src}" controls autoplay loop muted style="width:100%; border-radius:6px; background:#000;"></video>`
+              : `<img src="${src}" alt="Blender render" style="width:100%; border-radius:6px; border:1px solid var(--md-outline-variant);" />`;
+            oBox.classList.remove('hidden');
+            oBox.innerHTML = `<div style="font-size:10.8px; font-weight:700; color:var(--md-primary);">${escHtml(st.message || 'Blender レンダリング完了')}</div>
+              ${media}
+              <a href="${src}" download rel="noopener noreferrer" class="m3-btn m3-btn-filled m3-btn-sm" style="text-decoration:none; width:100%;">${isVideo ? 'MP4' : '画像'} をダウンロード</a>`;
+            break;
+          }
+          if (st.state === 'cancelled') { pMsg.textContent = 'キャンセルしました'; break; }
+          if (st.state === 'error') {
+            const tail = Array.isArray(st.log_tail) ? st.log_tail.slice(-3).join(' / ') : '';
+            throw new Error((st.error || 'Blender レンダリングエラー') + (tail ? ` (${tail})` : ''));
+          }
+        }
+      } catch (e) {
+        if (e.name !== 'AbortError') pMsg.textContent = 'エラー: ' + e.message;
+      } finally {
+        btn.disabled = false;
+        activeJobs.blender.ctrl = null; activeJobs.blender.jobId = null;
       }
     });
 
@@ -2638,7 +2967,9 @@
             const glbSrc = safeHref(withToken(st.glb_url || st.output_url));
             const glbResp = await fetch(glbSrc, { signal: ctrl.signal });
             if (glbResp.ok) {
-              parseGLB(await glbResp.arrayBuffer());
+              const glbBuf = await glbResp.arrayBuffer();
+              parseGLB(glbBuf);
+              stageModel = { blob: new Blob([glbBuf], { type: 'model/gltf-binary' }), name: st.output_filename || 'Hunyuan3D.glb' };
               document.getElementById('scene-badge').textContent = `3D: ${st.output_filename || 'Hunyuan3D.glb'}`;
               showToast('生成した 3D モデルをステージへ自動ロードしました');
             }
@@ -2777,7 +3108,9 @@
             const glbSrc = safeHref(withToken(st.glb_url || st.output_url));
             const glbResp = await fetch(glbSrc, { signal: ctrl.signal });
             if (glbResp.ok) {
-              parseGLB(await glbResp.arrayBuffer());
+              const glbBuf = await glbResp.arrayBuffer();
+              parseGLB(glbBuf);
+              stageModel = { blob: new Blob([glbBuf], { type: 'model/gltf-binary' }), name: st.output_filename || 'model_forma.glb' };
               document.getElementById('scene-badge').textContent = `Forma: ${st.output_filename || 'model_forma.glb'}`;
               showToast('Forma 水密 GLB を 3D ステージへロードしました');
             }

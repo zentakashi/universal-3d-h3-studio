@@ -13,7 +13,7 @@
 ```text
 universal-3d-h3-studio/
 ├── frontend/
-│   └── studio.html                      # モノクロ＋オレンジ 4タブ統合 Studio Web UI (0. 3D生成 〜 3. H3動画)
+│   └── studio.html                      # モノクロ＋オレンジ 5タブ統合 Studio Web UI (0. 3D生成 〜 4. Blender書出)
 ├── templates/
 │   ├── camera_presets.json              # カメラワーク18種（基本6＋映画6＋CM/製品6）定義カタログ
 │   └── forma_presets.json               # Forma-Pipe ハードサーフェスプリセット4種 (一眼レフ/時計/台座/建築)
@@ -36,13 +36,14 @@ universal-3d-h3-studio/
 
 ## 主な機能
 
-### 1. Universal 3D Studio Web UI（4 タブ × 4 エンジン統合ワークフロー）
+### 1. Universal 3D Studio Web UI（5 タブ × 4 エンジン統合ワークフロー）
 - **`0. 3D生成`（Hunyuan3D-2mv / Forma B-Rep 切替）**：
   - **有機キャラ (`Hunyuan3D-2mv`)**：三面図 1 枚（自動 3 分割＋白靴保護 RGBA 切り抜き）または個別視点（`front / left / back`）から `.glb` と `scene_v5.blend` を生成。
   - **精密小物・舞台 (`Forma 0.4.5`)**：`Forma-Pipe` スクリプト＋4 種プリセット（一眼レフ筐体 / スマートウォッチ / 展示台座 / 建築ステージ）から Zero-GPU・約 17ms で水密 `.glb` と SVG 図面を生成し、そのままステージへ自動ロード。
 - **`1. ステージ`（18 種カメラワーク）**：`基本 6` / `映画 6` / `CM・製品 6` のライブ 3D ホバープレビュー、および任意視点のカスタム・キーフレーム補間。
 - **`2. 素材`**：ビューファインダー付きキャプチャ (`<Picture 1..9>`)、5 秒録画 (`<Video 1..3>`)、音声 (`<Audio 1..3>`)。
-- **`3. H3動画`**：`16:9` / `9:16` / `4:3` / `3:4` / `1:1`、`720p` / `1080p`、`24/30/60fps` で音声付き動画を生成。
+- **`3. H3動画`**：`16:9` / `9:16` / `4:3` / `3:4` / `1:1`、`720p` / `1080p`、`24/30/60fps` で音声付き動画を生成（音声 VAE で音声も復号して MP4 に多重化。音声が無い場合は完了表示で警告）。
+- **`4. Blender書出`**：ステージのモデル（`.glb` / `.obj` / 組み込みシーン）または `.blend` を、ステージで選んだカメラワーク（18 種・カスタム KF・手動視点）付きで Blender Cycles OptiX により静止画 / MP4 へ最終書き出し。カメラワークはステージのオレンジ枠と同じ構図になるよう Blender カメラのキーフレームに変換されます。
 
 ### 2. ローカル Blender 5.3 MCP × Google Colab L4 Cycles OptiX & Hunyuan3D-2mv
 
